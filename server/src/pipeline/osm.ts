@@ -14,10 +14,16 @@ import { getLocations } from '../engine/run.ts';
 
 registerSource({ id: 'osm-overpass', name: 'OpenStreetMap (Overpass API)', domain: 'geography', url: 'https://overpass-api.de', license: 'ODbL 1.0' });
 
-const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-const GE = 'area["ISO3166-1"="GE"][admin_level=2]->.ge;';
+const ENDPOINTS = [
+  ...(process.env.OVERPASS_URL ? [process.env.OVERPASS_URL] : []),
+  'https://overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+];
+/** south,west,north,east around Georgia; results are clipped to Georgia's regions afterwards. */
+export const GE_BBOX = '41.0,39.9,43.6,46.8';
+const GE = '';
 
-interface OsmEl {
+export interface OsmEl {
   type: 'node' | 'way' | 'relation'; id: number; lat?: number; lon?: number;
   center?: { lat: number; lon: number }; tags?: Record<string, string>;
   bounds?: { minlat: number; minlon: number; maxlat: number; maxlon: number };
@@ -25,7 +31,7 @@ interface OsmEl {
   members?: { type: string; ref: number; role: string; geometry?: { lat: number; lon: number }[] }[];
 }
 
-async function overpass(query: string): Promise<OsmEl[]> {
+export async function overpass(query: string): Promise<OsmEl[]> {
   let lastErr: unknown;
   for (const url of ENDPOINTS) {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -110,7 +116,7 @@ export function assembleRings(segments: Pt[][]): Pt[][] {
   return rings;
 }
 
-function pointInRing(p: Pt, ring: Pt[]) {
+export function pointInRing(p: Pt, ring: Pt[]) {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const [xi, yi] = ring[i], [xj, yj] = ring[j];
@@ -119,7 +125,7 @@ function pointInRing(p: Pt, ring: Pt[]) {
   return inside;
 }
 
-function areaGeometry(el: OsmEl, tol = 0.0015): GeoJSON.MultiPolygon | null {
+export function areaGeometry(el: OsmEl, tol = 0.0015): GeoJSON.MultiPolygon | null {
   const toPts = (g: { lat: number; lon: number }[]) => g.map((p) => [p.lon, p.lat] as Pt);
   let outers: Pt[][] = [], inners: Pt[][] = [];
   if (el.type === 'way' && el.geometry) outers = assembleRings([toPts(el.geometry)]);
@@ -141,14 +147,14 @@ function areaGeometry(el: OsmEl, tol = 0.0015): GeoJSON.MultiPolygon | null {
   return polys.length ? { type: 'MultiPolygon', coordinates: polys } : null;
 }
 
-function km(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
+export function km(a: { lat: number; lon: number }, b: { lat: number; lon: number }) {
   const R = 6371, rad = Math.PI / 180;
   const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
   const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(x));
 }
 
-const centerOf = (el: OsmEl) =>
+export const centerOf = (el: OsmEl) =>
   el.lat != null ? { lat: el.lat, lon: el.lon! }
   : el.center ?? (el.bounds ? { lat: (el.bounds.minlat + el.bounds.maxlat) / 2, lon: (el.bounds.minlon + el.bounds.maxlon) / 2 } : null);
 
@@ -158,6 +164,48 @@ function bboxDistKm(p: { lat: number; lon: number }, el: OsmEl): number {
   if (!b) { const c = centerOf(el); return c ? km(p, c) : Infinity; }
   const q = { lat: Math.min(Math.max(p.lat, b.minlat), b.maxlat), lon: Math.min(Math.max(p.lon, b.minlon), b.maxlon) };
   return km(p, q);
+}
+
+// ── Georgia's regions (point-in-polygon) ────────────────────────────────────
+
+const REGION_NAMES: Record<string, string | null> = {
+  'GE-AJ': 'Adjara', 'GE-GU': 'Guria', 'GE-SJ': 'Samtskhe-Javakheti', 'GE-SZ': 'Samegrelo-Zemo Svaneti',
+  'GE-TB': 'Tbilisi', 'GE-RL': 'Racha-Lechkhumi & Kvemo Svaneti', 'GE-IM': 'Imereti', 'GE-SK': 'Shida Kartli',
+  'GE-MM': 'Mtskheta-Mtianeti', 'GE-KA': 'Kakheti', 'GE-KK': 'Kvemo Kartli',
+  // Occupied territories: cannot be visited legally, so nothing there is imported.
+  'GE-AB': null,
+};
+const SOUTH_OSSETIA_RELATION = 1152717;
+
+export interface GeoFilter {
+  /** Our region name for a point, or null when outside Georgia or inside an occupied territory. */
+  regionAt(lat: number, lon: number): string | null;
+}
+
+export async function loadGeorgiaRegions(): Promise<GeoFilter> {
+  const els = await overpass(`[out:json][timeout:180];(relation["boundary"="administrative"]["admin_level"="4"]["ISO3166-2"~"^GE-"](${GE_BBOX});relation(${SOUTH_OSSETIA_RELATION}););out body geom;`);
+  const shapes = els.map((el) => {
+    const code = el.id === SOUTH_OSSETIA_RELATION ? 'OCCUPIED' : el.tags?.['ISO3166-2'] ?? '';
+    const geom = areaGeometry(el, 0.0003);
+    if (!geom) return null;
+    const pts = geom.coordinates.flatMap((poly) => poly[0]);
+    const bbox = [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))];
+    return { code, region: code === 'OCCUPIED' ? null : REGION_NAMES[code] ?? null, polys: geom.coordinates as Pt[][][], bbox };
+  }).filter((x): x is NonNullable<typeof x> => !!x);
+  if (shapes.filter((x) => x.code.startsWith('GE-') && x.code !== 'GE-AB').length < 11) throw new Error(`Region boundaries incomplete (${shapes.length} shapes)`);
+  // Occupied territories first, so they win over the regions they overlap.
+  shapes.sort((a, b) => Number(b.region === null) - Number(a.region === null));
+  const inside = (p: Pt, polys: Pt[][][]) => polys.some(([outer, ...holes]) => pointInRing(p, outer) && !holes.some((h) => pointInRing(p, h)));
+  return {
+    regionAt(lat, lon) {
+      const p: Pt = [lon, lat];
+      for (const s of shapes) {
+        if (lon < s.bbox[0] || lon > s.bbox[2] || lat < s.bbox[1] || lat > s.bbox[3]) continue;
+        if (inside(p, s.polys)) return s.region;
+      }
+      return null;
+    },
+  };
 }
 
 // ── Name matching ────────────────────────────────────────────────────────────
@@ -174,11 +222,12 @@ export async function runOsmImport() {
   const started = Date.now();
   const t = nowIso();
   try {
+    const geo = await loadGeorgiaRegions();
     const errors: string[] = [];
     const part = async (name: string, q: string) => { try { return await overpass(q); } catch (e) { errors.push(`${name}: ${(e as Error).message}`); return null; } };
-    const poi = await part('poi', `[out:json][timeout:300];${GE}(nwr["leisure"="slipway"](area.ge);nwr["leisure"="fishing"](area.ge);nwr["fishing"~"^(yes|designated)$"](area.ge););out center tags;`);
-    const areas = await part('protected_areas', `[out:json][timeout:300];${GE}(relation["boundary"="protected_area"](area.ge);way["boundary"="protected_area"](area.ge);relation["leisure"="nature_reserve"](area.ge);way["leisure"="nature_reserve"](area.ge););out geom;`);
-    const water = await part('water', `[out:json][timeout:300];${GE}(way["natural"="water"]["name"](area.ge);relation["natural"="water"]["name"](area.ge);way["waterway"="river"]["name"](area.ge););out bb tags;`);
+    const poi = await part('poi', `[out:json][timeout:300];${GE}(nwr["leisure"="slipway"](${GE_BBOX});nwr["leisure"="fishing"](${GE_BBOX});nwr["fishing"~"^(yes|designated)$"](${GE_BBOX}););out center tags;`);
+    const areas = await part('protected_areas', `[out:json][timeout:300];${GE}(relation["boundary"="protected_area"](${GE_BBOX});way["boundary"="protected_area"](${GE_BBOX});relation["leisure"="nature_reserve"](${GE_BBOX});way["leisure"="nature_reserve"](${GE_BBOX}););out geom;`);
+    const water = await part('water', `[out:json][timeout:300];${GE}(way["natural"="water"]["name"](${GE_BBOX});relation["natural"="water"]["name"](${GE_BBOX});way["waterway"="river"]["name"](${GE_BBOX}););out bb tags;`);
     if (errors.length < 3) markSourceOk('osm-overpass');
 
     let slipways = 0, spots = 0, protectedAreas = 0;
@@ -188,7 +237,7 @@ export async function runOsmImport() {
     tx(() => {
       for (const el of poi ?? []) {
         const c = centerOf(el);
-        if (!c) continue;
+        if (!c || !geo.regionAt(c.lat, c.lon)) continue;
         const kind = el.tags?.leisure === 'slipway' ? 'slipway' : 'fishing_spot';
         kind === 'slipway' ? slipways++ : spots++;
         up.run(`${el.type}/${el.id}`, kind, el.tags?.name ?? null, el.tags?.['name:en'] ?? null, c.lat, c.lon, JSON.stringify(el.tags ?? {}), null, t);
@@ -198,6 +247,7 @@ export async function runOsmImport() {
         if (!geom) continue;
         const ring = geom.coordinates[0][0];
         const lon = ring.reduce((a, p) => a + p[0], 0) / ring.length, lat = ring.reduce((a, p) => a + p[1], 0) / ring.length;
+        if (!geo.regionAt(lat, lon)) continue;
         protectedAreas++;
         up.run(`${el.type}/${el.id}`, 'protected_area', el.tags?.name ?? null, el.tags?.['name:en'] ?? null, lat, lon, JSON.stringify(el.tags ?? {}), JSON.stringify(geom), t);
       }

@@ -112,6 +112,8 @@ const en: Dict = {
   'as.notConfigured': 'The assistant is not connected to Claude on this server yet (no Anthropic credentials found).',
   'as.shareLocation': 'Share my map location with the assistant', 'as.noLocation': 'Tip: press “Near me” on the map for distance-based answers.',
   'as.disclaimer': 'AI assistant ({model}) — can make mistakes; check safety and local rules',
+  'p.accessUnknown': 'Access details not known yet',
+  'p.osmGenerated': 'Added from OpenStreetMap (© OpenStreetMap contributors, ODbL). Species are assumed from the river basin, water type and elevation, and will be confirmed by verified catch reports.',
   'lang.switch': 'ქართული',
 };
 
@@ -224,6 +226,8 @@ const ka: Dict = {
   'as.notConfigured': 'ამ სერვერზე ასისტენტი ჯერ არ არის დაკავშირებული Claude-თან (Anthropic-ის მონაცემები ვერ მოიძებნა).',
   'as.shareLocation': 'ჩემი მდებარეობის გაზიარება ასისტენტთან', 'as.noLocation': 'რჩევა: მანძილზე დაფუძნებული პასუხებისთვის რუკაზე დააჭირეთ „ჩემთან ახლოს“.',
   'as.disclaimer': 'AI ასისტენტი ({model}) — შეიძლება შეცდეს; გადაამოწმეთ უსაფრთხოება და ადგილობრივი წესები',
+  'p.accessUnknown': 'მისადგომობის დეტალები ჯერ უცნობია',
+  'p.osmGenerated': 'დამატებულია OpenStreetMap-იდან (© OpenStreetMap-ის მონაწილეები, ODbL). სახეობები ივარაუდება მდინარის აუზის, წყალსატევის ტიპისა და სიმაღლის მიხედვით და დადასტურებული ანგარიშებით დაზუსტდება.',
   'lang.switch': 'English',
 };
 

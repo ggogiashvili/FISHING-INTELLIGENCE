@@ -74,6 +74,8 @@ Smoke-test the tools without the API: `npx tsx scripts/assistant-smoke.ts` (in `
 
 ```bash
 npm run cli -w server -- osm-import          # import OSM layers and verify coordinates now
+npm run cli -w server -- osm-locations --dry-run   # preview lakes/reservoirs/river spots generated from OSM
+npm run cli -w server -- osm-locations       # add them (species marked "assumed")
 npm run cli -w server -- pipeline            # run one data pipeline pass
 npm run cli -w server -- make-admin you@example.com
 ```

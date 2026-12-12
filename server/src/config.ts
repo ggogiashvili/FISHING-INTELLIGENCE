@@ -10,7 +10,11 @@ export const config = {
   /** Pipeline cadence (minutes). */
   pipelineIntervalMin: Number(process.env.PIPELINE_INTERVAL_MIN ?? 15),
   /** Don't re-download weather more often than the provider updates. */
-  weatherRefreshMin: 60,
+  /**
+   * Open-Meteo's free tier allows ~10k weighted calls/day; a 46-day request counts ~3.3×.
+   * 120 min keeps ~120 locations at ~4.6k/day. Models update every 1–6 h, scores still recompute every 15 min.
+   */
+  weatherRefreshMin: 120,
   hydroRefreshMin: 360,
   forecastDays: 16,
   /** Past days of analysis weather: 14 for water-model warm-up + 16 that close the gap to the ERA5 hindcast. */

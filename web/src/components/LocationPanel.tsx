@@ -207,11 +207,14 @@ function NowTab({ p, spName, meta, onNeedLogin }: { p: Profile; spName: (s: stri
         <div className="stat-grid">
           <Stat k={t('p.coordinates')} v={`${L.lat.toFixed(4)}, ${L.lon.toFixed(4)}`} s={L.coordVerified ? t('p.coordVerified') : t('p.coordApprox')} />
           <Stat k={t('p.elevation')} v={`${Math.round(L.elevation)} m`} />
-          <Stat k={t('p.access')} v={v(L.access.difficulty)} s={t('p.roadWalk', { road: v(L.access.road), min: L.access.walkMin })} />
+          {L.access.road === 'unknown'
+            ? <Stat k={t('p.access')} v={t('p.accessUnknown')} />
+            : <Stat k={t('p.access')} v={v(L.access.difficulty)} s={t('p.roadWalk', { road: v(L.access.road), min: L.access.walkMin })} />}
           <Stat k={t('p.parking')} v={L.access.parking ? t('p.yes') : t('p.parkingNo')} />
           <Stat k={t('p.boatLaunch')} v={L.boatLaunch ? t('p.yes') : t('p.no')} />
           <Stat k={t('p.facilities')} v={L.facilities.length ? L.facilities.map(v).join(', ') : t('p.noneKnown')} />
         </div>
+        {L.source.startsWith('OpenStreetMap') && <p className="fine">{t('p.osmGenerated')}</p>}
         <div className="btn-row">
           <a className="btn" href={`https://www.google.com/maps/dir/?api=1&destination=${L.lat},${L.lon}`} target="_blank" rel="noreferrer">{t('p.directions', { x: 'Google' })}</a>
           <a className="btn ghost" href={`https://www.openstreetmap.org/directions?to=${L.lat}%2C${L.lon}`} target="_blank" rel="noreferrer">{t('p.directions', { x: 'OSM' })}</a>

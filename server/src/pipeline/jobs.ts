@@ -184,6 +184,8 @@ export async function hindcast(locs: LocationRow[]) {
     const r = db.prepare(`SELECT MAX(date) AS d, COUNT(*) AS n FROM daily_scores WHERE location_id = ? AND kind = 'hindcast'`).get(l.id) as { d: string | null; n: number };
     return !r.d || r.n < 300 || r.d < new Date(end.getTime() - 7 * 86400_000).toISOString().slice(0, 10);
   });
+  // Open-Meteo fair use: a year of history counts ~27 calls per location, so backfill at most 40 per day.
+  need.splice(40);
   if (!need.length) return { locations: 0 };
   const startDate = new Date(end.getTime() - 380 * 86400_000).toISOString().slice(0, 10);
   let series: Map<string, HourlyWeather[]>;
