@@ -16,8 +16,9 @@ import { getLocations } from '../src/engine/run.ts';
 import { routes } from '../src/api/routes.ts';
 import { getOrCreateConversation, runTurn, ASSISTANT_MODEL } from '../src/assistant/agent.ts';
 
-// Claude Opus 5.5 list prices (USD per million tokens). Cache writes bill at 1.25× input.
-const PRICE = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
+// Claude Haiku 5.5 list prices (USD per million tokens, prompts ≤ 100K tokens).
+// Cache reads bill at 0.1× input, 5-minute cache writes at 1.25×.
+const PRICE = { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 };
 
 const QUESTIONS: { lang: 'en' | 'ka'; text: string }[] = [
   { lang: 'en', text: 'Where should I go fishing tomorrow morning, and what bait should I bring?' },

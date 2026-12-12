@@ -20,7 +20,7 @@ function fakeClient(rounds: Round[], calls: any[]) {
           if ('throws' in r) throw r.throws;
           const events = r.text ? [...r.text].map((ch) => ({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: ch } })) : [];
           const message = {
-            id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-opus-5-5', content: r.content, stop_reason: r.stop,
+            id: 'msg_test', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: r.content, stop_reason: r.stop,
             usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 80, cache_creation_input_tokens: 0 },
           };
           return { async *[Symbol.asyncIterator]() { yield* events; }, finalMessage: async () => message };
@@ -68,10 +68,9 @@ test('agent loop: streams text, runs a tool, feeds results back, keeps append-on
 
   // Request shape: model, effort, fallbacks, caching, eager tool streaming.
   const req = calls[0];
-  assert.equal(req.model, 'claude-opus-5-5');
+  assert.equal(req.model, 'claude-haiku-5-5');
   assert.deepEqual(req.output_config, { effort: 'medium' });
-  assert.equal(req.fallbacks, 'default');
-  assert.deepEqual(req.betas, ['server-side-fallback-2026-07-01']);
+  assert.equal(req.fallbacks, undefined, 'Haiku 5.5 has no server-side fallback');
   assert.equal(req.system[0].cache_control.type, 'ephemeral');
   assert.equal(req.tools.length, 6);
   assert.ok(req.tools.every((t: any) => t.eager_input_streaming === true));

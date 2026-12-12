@@ -47,7 +47,8 @@ Tests: `npm test`
 ### AI fishing assistant (Claude)
 
 The assistant (🎣 button) answers questions such as "Where should I fish tomorrow morning?" in Georgian or English,
-using the platform's own data through read-only tools. It runs on `claude-opus-5-5` via the Anthropic SDK.
+using the platform's own data through read-only tools. It runs on `claude-haiku-5-5` (Claude Haiku 5.5, the lowest-cost
+model) via the Anthropic SDK; change `ASSISTANT_MODEL` in `server/src/assistant/agent.ts` to use a larger model.
 
 Give the **server** Anthropic credentials, either way:
 

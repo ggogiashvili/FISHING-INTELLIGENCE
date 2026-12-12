@@ -1,8 +1,8 @@
 /**
  * Fishing assistant: a manual, streaming tool-use loop on the Claude Messages API.
  *
- * - Model: Claude Opus 5.5, adaptive thinking (default), effort "medium" set explicitly.
- * - Server-side refusal fallback enabled ("default" routing by refusal category).
+ * - Model: Claude Haiku 5.5 (lowest cost), adaptive thinking (default), effort "medium" set explicitly.
+ *   Haiku has no server-side refusal fallback; a refusal ends the turn with a polite message.
  * - Prompt caching: frozen system prompt + deterministic tool list, plus automatic caching
  *   of the conversation prefix. Volatile context (current time, user location) goes into a
  *   mid-conversation system message after each user turn, so the cached prefix never changes.
@@ -18,7 +18,7 @@ import type { Lang } from '../i18n/messages.ts';
 import { localParts } from '../engine/conditions.ts';
 import { API_TOOLS, TOOL_BY_NAME, catalogText, locationIdsIn, type ToolCtx } from './tools.ts';
 
-export const ASSISTANT_MODEL = 'claude-opus-5-5';
+export const ASSISTANT_MODEL = 'claude-haiku-5-5';
 const MAX_TOOL_ROUNDS = 8;
 const MAX_TURNS = 30;
 const CONVERSATION_TTL_MS = 6 * 3600_000;
@@ -153,8 +153,6 @@ export async function* runTurn(conv: Conversation, userText: string, ctx: ToolCt
       const stream = getClient().beta.messages.stream({
         model: ASSISTANT_MODEL,
         max_tokens: 64000,
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
         output_config: { effort: 'medium' },
         cache_control: { type: 'ephemeral' },
         system: [{ type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral' } }],
