@@ -149,3 +149,70 @@ CREATE TABLE IF NOT EXISTS http_cache (
 CREATE INDEX IF NOT EXISTS idx_pred_ts ON predictions(ts);
 CREATE INDEX IF NOT EXISTS idx_daily_loc ON daily_scores(location_id, kind, date);
 CREATE INDEX IF NOT EXISTS idx_reports_loc ON catch_reports(location_id, fished_at);
+
+-- ── Phase 2: accounts, favorites, alerts, moderation, OSM ─────────────────────
+
+CREATE TABLE IF NOT EXISTS users (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  email         TEXT NOT NULL UNIQUE,
+  display_name  TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role          TEXT NOT NULL DEFAULT 'user',   -- user | trusted | moderator | admin
+  lang          TEXT NOT NULL DEFAULT 'ka',
+  created_at    TEXT NOT NULL,
+  last_login_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash    TEXT PRIMARY KEY,
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at    TEXT NOT NULL,
+  expires_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS favorites (
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  location_id   TEXT NOT NULL REFERENCES locations(id),
+  created_at    TEXT NOT NULL,
+  PRIMARY KEY (user_id, location_id)
+);
+
+CREATE TABLE IF NOT EXISTS alert_rules (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  location_id   TEXT NOT NULL REFERENCES locations(id),
+  species_id    TEXT,
+  min_score     INTEGER NOT NULL,
+  active        INTEGER NOT NULL DEFAULT 1,
+  last_fired_at TEXT,
+  created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind          TEXT NOT NULL,
+  title         TEXT NOT NULL,
+  body          TEXT,
+  location_id   TEXT,
+  target_ts     TEXT,
+  created_at    TEXT NOT NULL,
+  read_at       TEXT
+);
+
+-- OpenStreetMap features (ODbL). kind: slipway | fishing_spot | protected_area
+CREATE TABLE IF NOT EXISTS osm_features (
+  id            TEXT PRIMARY KEY,          -- e.g. "way/123"
+  kind          TEXT NOT NULL,
+  name          TEXT,
+  name_en       TEXT,
+  lat           REAL NOT NULL,
+  lon           REAL NOT NULL,
+  tags          TEXT NOT NULL,
+  geometry      TEXT,                      -- simplified GeoJSON geometry for areas
+  imported_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerts_loc ON alert_rules(location_id, active);
+CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_osm_kind ON osm_features(kind);

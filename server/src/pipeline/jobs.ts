@@ -7,6 +7,9 @@ import { computeLocation, ctxOf, getLocations, getLocationSpecies, type Location
 import { MODEL_VERSION, scoreHour, type HourPrediction } from '../engine/score.ts';
 import { refitCalibration } from '../engine/calibration.ts';
 import { broadcast } from '../realtime/sse.ts';
+import { evaluateAlerts } from './alerts.ts';
+import { runOsmImport } from './osm.ts';
+import { purgeExpiredSessions } from '../auth/auth.ts';
 
 const points = (locs: LocationRow[]): Point[] => locs.map((l) => ({ id: l.id, lat: l.lat, lon: l.lon, elev: l.elevation_m ?? 0 }));
 
@@ -238,7 +241,9 @@ export async function runPipeline() {
     const weather = await runJob('ingest_weather', () => ingestWeather(locs));
     const hydro = await runJob('ingest_hydro', () => ingestHydro(locs));
     const scored = await runJob('recompute', () => recompute(locs));
-    db.prepare(`DELETE FROM job_runs WHERE started_at < datetime('now', '-14 days')`).run();
+    await runJob('alerts', () => evaluateAlerts());
+    purgeExpiredSessions();
+    db.prepare(`DELETE FROM job_runs WHERE started_at < datetime('now', '-14 days') AND job != 'osm_import'`).run();
     broadcast('scores-updated', { at: nowIso(), weather, hydro, changes: scored?.significantChanges ?? [] });
 
     const today = new Date().toISOString().slice(0, 10);
@@ -248,6 +253,9 @@ export async function runPipeline() {
       setTimeout(async () => {
         await runJob('hindcast', () => hindcast(getLocations()));
         await runJob('calibration', () => refitCalibration());
+        // OSM changes slowly and Overpass is a shared service: refresh weekly.
+        const lastOsm = db.prepare(`SELECT MAX(started_at) AS t FROM job_runs WHERE job = 'osm_import' AND status = 'ok'`).get() as { t: string | null };
+        if (!lastOsm.t || Date.now() - Date.parse(lastOsm.t) > 7 * 86400_000) await runJob('osm_import', () => runOsmImport());
         broadcast('analytics-updated', { at: nowIso() });
       }, 1000);
     }

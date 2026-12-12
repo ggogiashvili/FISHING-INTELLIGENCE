@@ -7,6 +7,9 @@ AI-powered fishing map, catch-likelihood scoring and predictive analytics for Ge
 - Species models for 15 Georgian fish, each with its own thermal, seasonal, diel, pressure, wind and clarity preferences
 - Location profiles with live/48 h/7-day/16-day forecasts, species intelligence, bait and tackle recommendations, and monthly/yearly analytics with CSV export
 - **Transparency:** a score is never shown as a catch probability until it is calibrated on ≥ 300 verified catch reports; confidence, data sources, timestamps and quality flags are shown everywhere
+- **ქართული / English** — the whole interface, the engine's explanations and recommendations, and species/tackle knowledge are available in both languages
+- Accounts with favorites, score alerts and notifications; catch-report moderation with trusted reporters
+- OpenStreetMap layers: boat ramps, fishing spots and protected areas; seeded coordinates verified against OSM water bodies
 
 See [PLAN.md](PLAN.md) for the architecture, data-source investigation and roadmap.
 
@@ -39,6 +42,24 @@ Tests: `npm test`
 | `DISABLE_SCHEDULER` | — | Set to `1` to serve without background jobs |
 | `FI_CONTACT` | repo URL | Contact info in the User-Agent (required by MET Norway's terms) |
 | `ADMIN_TOKEN` | — | Protects `POST /api/admin/run-pipeline` (otherwise localhost only) |
+| `ADMIN_EMAIL` | — | The account registered with this email becomes admin. **If unset, the first account registered becomes admin.** |
+
+### Maintenance commands
+
+```bash
+npm run cli -w server -- osm-import          # import OSM layers and verify coordinates now
+npm run cli -w server -- pipeline            # run one data pipeline pass
+npm run cli -w server -- make-admin you@example.com
+```
+
+### Roles
+
+| Role | Can |
+|---|---|
+| user | favorites, alerts, submit reports (pending moderation) |
+| trusted | reports count immediately (granted automatically after 10 verified reports with ≤ 1 rejected) |
+| moderator | verify / reject reports |
+| admin | manage roles, trigger OSM import |
 
 ## API
 
@@ -53,6 +74,12 @@ Tests: `npm test`
 | `POST /api/reports` | Submit a catch report |
 | `GET /api/status` | Source health, jobs, DB counts, calibration |
 | `GET /api/events` | Server-sent events on every pipeline run |
+| `GET /api/layers/osm` | OSM boat ramps, fishing spots, protected areas (GeoJSON) |
+| `POST /api/auth/register` · `login` · `logout`, `GET /api/auth/me` | Accounts (session cookie) |
+| `/api/me/favorites`, `/api/me/alerts`, `/api/me/notifications`, `/api/me/reports` | Personal data |
+| `/api/mod/reports`, `/api/admin/users`, `/api/admin/osm-import` | Moderation and administration |
+
+All read endpoints accept `?lang=ka` or `?lang=en`.
 
 ## Data attribution
 

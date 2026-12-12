@@ -1,8 +1,10 @@
+import { currentLang } from './i18n';
+
 export interface Meta {
   modelVersion: string;
-  scoreBands: { min: number; label: string; color: string }[];
+  scoreBands: { min: number; key: string; label: string; color: string }[];
   calibration: CalibrationStatus;
-  species: { id: string; nameEn: string; nameKa: string; latin: string; waterTypes: string[]; techniques: string[] }[];
+  species: { id: string; name: string; nameEn: string; nameKa: string; latin: string; waterTypes: string[]; techniques: string[] }[];
   techniques: string[];
   regions: string[];
   waterTypes: string[];
@@ -11,10 +13,10 @@ export interface Meta {
 export interface CalibrationStatus { calibrated: boolean; verifiedReports: number; required: number; brier: number | null; message: string }
 
 export interface LocationSummary {
-  id: string; name: string; nameKa: string; waterType: string; waterBody: string; region: string;
+  id: string; name: string; nameEn: string; nameKa: string; waterType: string; waterBody: string; region: string;
   lat: number; lon: number; elevation: number;
   access: { road: string; parking: boolean; walkMin: number; difficulty: 'easy' | 'moderate' | 'hard' };
-  facilities: string[]; boatLaunch: boolean; safety: string | null; coordVerified: boolean; source: string;
+  facilities: string[]; boatLaunch: boolean; safety: string | null; coordVerified: boolean; source: string; osmId: string | null;
   species: string[];
   now: { score: number; label: string; confidence: number; waterTempC: number | null; speciesScores: Record<string, number>; safety: string[]; computedAt: string } | null;
   weather: { tempC: number | null; windMs: number | null; gustMs: number | null; precipMm: number | null; cloudPct: number | null; code: number | null; retrievedAt: string } | null;
@@ -32,8 +34,9 @@ export interface Recommendation {
 
 export interface Profile {
   location: Omit<LocationSummary, 'species' | 'now' | 'weather'>;
+  isFavorite: boolean;
   now: {
-    ts: string; score: number; label: string; confidence: number; confidenceLabel: string;
+    ts: string; score: number; label: string; confidence: number; confidenceLabel: string; confidenceLevel: 'high' | 'medium' | 'low';
     probability: number | null; probabilityNote: string; safety: string[]; topSpecies: string | null;
     explanation: { positive: string[]; negative: string[] };
     weather: {
@@ -55,10 +58,10 @@ export interface Profile {
   }[];
   daily: {
     date: string; best: number; mean: number; confidence: number; windows: Window[]; tempMin: number | null; tempMax: number | null;
-    precipMm: number; windMax: number; species: Record<string, number>; hoursCovered: number; basis: string;
+    precipMm: number; windMax: number; species: Record<string, number>; hoursCovered: number; basis: string; reliability: string;
   }[];
   species: {
-    id: string; nameEn: string; nameKa: string; latin: string; abundance: number; evidence: string;
+    id: string; name: string; nameEn: string; nameKa: string; latin: string; abundance: number; evidence: string;
     score: number | null; activity: number | null; activityLabel: string | null;
     temp: { optLo: number; optHi: number }; spawnMonths: number[]; monthly: number[];
     feeding: string; bestHoursNote: string; bestHoursToday: Window[]; tackleNow: Tackle; allTechniques: string[];
@@ -80,11 +83,35 @@ export interface Analytics {
 
 export interface CompareRow { id: string; name: string; region: string; waterType: string; days: { date: string; best: number; mean: number; bestHour: number | null }[] }
 
-async function get<T>(url: string): Promise<T> {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
+export interface User { id: number; email: string; displayName: string; role: 'user' | 'trusted' | 'moderator' | 'admin'; lang: string; createdAt: string }
+export interface AlertRule { id: number; locationId: string; speciesId: string | null; minScore: number; active: boolean; lastFiredAt: string | null }
+export interface Notification { id: number; kind: string; title: string; body: string | null; locationId: string | null; targetTs: string | null; createdAt: string; read: boolean }
+
+export interface OsmLayers {
+  attribution: string; importedAt: string | null;
+  points: GeoJSON.FeatureCollection; areas: GeoJSON.FeatureCollection;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string) { super(code); }
+}
+
+const withLang = (url: string) => `${url}${url.includes('?') ? '&' : '?'}lang=${currentLang()}`;
+
+async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const r = await fetch(withLang(url), {
+    method,
+    headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    credentials: 'same-origin',
+  });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    throw new ApiError(r.status, j.error ?? `HTTP ${r.status}`);
+  }
   return r.json();
 }
+const get = <T>(url: string) => req<T>('GET', url);
 
 export const api = {
   meta: () => get<Meta>('/api/meta'),
@@ -94,10 +121,28 @@ export const api = {
   analytics: (id: string) => get<Analytics>(`/api/locations/${id}/analytics`),
   compare: (ids: string[], species?: string) => get<CompareRow[]>(`/api/compare?ids=${ids.join(',')}${species ? `&species=${species}` : ''}`),
   status: () => get<any>('/api/status'),
-  report: async (body: unknown) => {
-    const r = await fetch('/api/reports', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
-    return j as { id: number; status: string; message: string };
-  },
+  osmLayers: () => get<OsmLayers>('/api/layers/osm'),
+  report: (body: unknown) => req<{ id: number; status: string; message: string }>('POST', '/api/reports', body),
+
+  me: () => get<{ user: User | null; unreadNotifications?: number }>('/api/auth/me'),
+  login: (email: string, password: string) => req<{ user: User }>('POST', '/api/auth/login', { email, password }),
+  register: (email: string, password: string, displayName: string, lang: string) => req<{ user: User }>('POST', '/api/auth/register', { email, password, displayName, lang }),
+  logout: () => req<{ ok: true }>('POST', '/api/auth/logout', {}),
+  updateMe: (patch: { lang?: string; displayName?: string }) => req<{ user: User }>('PATCH', '/api/me', patch),
+
+  favorites: () => get<string[]>('/api/me/favorites'),
+  addFavorite: (id: string) => req('PUT', `/api/me/favorites/${id}`),
+  removeFavorite: (id: string) => req('DELETE', `/api/me/favorites/${id}`),
+  alerts: () => get<AlertRule[]>('/api/me/alerts'),
+  createAlert: (a: { locationId: string; speciesId?: string; minScore: number }) => req<{ id: number }>('POST', '/api/me/alerts', a),
+  deleteAlert: (id: number) => req('DELETE', `/api/me/alerts/${id}`),
+  notifications: () => get<Notification[]>('/api/me/notifications'),
+  markRead: () => req('POST', '/api/me/notifications/read', {}),
+  myReports: () => get<any[]>('/api/me/reports'),
+
+  modReports: (status: string) => get<any[]>(`/api/mod/reports?status=${status}`),
+  moderate: (id: number, action: 'verify' | 'reject', note?: string) => req<{ ok: true; promoted: boolean }>('POST', `/api/mod/reports/${id}`, { action, note }),
+  users: () => get<any[]>('/api/admin/users'),
+  setRole: (id: number, role: string) => req('POST', `/api/admin/users/${id}/role`, { role }),
+  osmImport: () => req<any>('POST', '/api/admin/osm-import', {}),
 };

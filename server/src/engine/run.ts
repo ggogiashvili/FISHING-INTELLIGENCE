@@ -8,6 +8,7 @@ export interface LocationRow {
   id: string; name: string; name_ka: string; water_type: WaterType; water_body: string; region: string;
   lat: number; lon: number; elevation_m: number; access: string; facilities: string; boat_launch: number;
   popularity: number; safety: string | null; coord_verified: number; source: string; updated_at: string;
+  safety_ka: string | null; osm_id: string | null; coord_note: string | null;
 }
 
 export const ctxOf = (l: LocationRow): LocationCtx => ({

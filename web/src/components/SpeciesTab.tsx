@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { Profile } from '../api';
-import { MONTHS, fmtTime, scoreColor } from '../lib/format';
+import { endOfHour, fmtTime, scoreColor } from '../lib/format';
+import { useI18n } from '../i18n';
 
-/** Wikipedia article per species — photo and attribution are loaded from the page summary API. */
+/** Wikipedia article per species — photo and attribution come from the page summary API. */
 const WIKI: Record<string, string> = {
   brown_trout: 'Brown_trout', rainbow_trout: 'Rainbow_trout', common_carp: 'Common_carp', crucian_carp: 'Prussian_carp',
   wels_catfish: 'Wels_catfish', zander: 'Zander', pike: 'Northern_pike', perch: 'European_perch', barbel: 'Barbus',
@@ -28,59 +29,63 @@ function usePhoto(id: string) {
 }
 
 function SpeciesCard({ s }: { s: Profile['species'][number] }) {
+  const { t, lang } = useI18n();
   const photo = usePhoto(s.id);
   const curMonth = new Date().getMonth();
   const hind = s.hindcastMonthly;
+  const months = t('months').split(',');
+  const secondary = lang === 'ka' ? s.nameEn : s.nameKa;
   return (
     <article className="card species">
       <div className="sp-head">
-        {photo ? <a href={photo.page} target="_blank" rel="noreferrer"><img src={photo.src} alt={s.nameEn} loading="lazy" /></a> : <div className="sp-img-ph">🐟</div>}
+        {photo ? <a href={photo.page} target="_blank" rel="noreferrer"><img src={photo.src} alt={s.name} loading="lazy" /></a> : <div className="sp-img-ph">🐟</div>}
         <div className="sp-title">
-          <h3>{s.nameEn}</h3>
-          <div className="sub">{s.nameKa} · <i>{s.latin}</i></div>
-          <div className="sub">Presence: {s.evidence === 'literature' ? 'documented' : s.evidence} · relative abundance {Math.round(s.abundance * 100)}%</div>
+          <h3>{s.name}</h3>
+          <div className="sub">{secondary} · <i>{s.latin}</i></div>
+          <div className="sub">{t('sp.presence', { e: t(`ev.${s.evidence}`), a: Math.round(s.abundance * 100) })}</div>
         </div>
         <div className="sp-score" style={{ background: scoreColor(s.score) }}>{s.score ?? '–'}</div>
       </div>
 
       <div className="stat-grid">
-        <div className="stat"><span>Activity now</span><b>{s.activityLabel ?? '—'}</b></div>
-        <div className="stat"><span>Preferred water</span><b>{s.temp.optLo}–{s.temp.optHi}°C</b></div>
-        <div className="stat"><span>Best hours today</span><b>{s.bestHoursToday.length ? s.bestHoursToday.map((w) => `${fmtTime(w.start)}–${fmtTime(new Date(Date.parse(w.end) + 3600_000).toISOString())}`).join(', ') : '—'}</b></div>
-        <div className="stat"><span>Reports</span><b>{s.reports.total ? `${s.reports.successful}/${s.reports.total} successful` : 'none yet'}</b></div>
+        <div className="stat"><span>{t('sp.activityNow')}</span><b>{s.activityLabel ?? '—'}</b></div>
+        <div className="stat"><span>{t('sp.preferredWater')}</span><b>{s.temp.optLo}–{s.temp.optHi}°C</b></div>
+        <div className="stat"><span>{t('sp.bestToday')}</span><b>{s.bestHoursToday.length ? s.bestHoursToday.map((w) => `${fmtTime(w.start)}–${fmtTime(endOfHour(w.end))}`).join(', ') : '—'}</b></div>
+        <div className="stat"><span>{t('sp.reports')}</span><b>{s.reports.total ? t('sp.repSuccess', { s: s.reports.successful, n: s.reports.total }) : t('sp.noneYet')}</b></div>
       </div>
 
-      <div className="months" aria-label="Seasonal activity">
-        {s.monthly.map((v, i) => (
+      <div className="months" aria-hidden>
+        {s.monthly.map((val, i) => (
           <div key={i} className={`m ${i === curMonth ? 'cur' : ''} ${s.spawnMonths.includes(i + 1) ? 'spawn' : ''}`}
-            title={`${MONTHS[i]}: prior ${Math.round(v * 100)}%${hind?.[i] != null ? ` · hindcast ${hind[i]}` : ''}${s.spawnMonths.includes(i + 1) ? ' · spawning' : ''}`}>
-            <div className="bar" style={{ height: `${v * 100}%` }} />
+            title={`${months[i]}: ${t('sp.prior')} ${Math.round(val * 100)}%${hind?.[i] != null ? ` · ${t('sp.hindcast')} ${hind[i]}` : ''}${s.spawnMonths.includes(i + 1) ? ` · ${t('sp.spawning')}` : ''}`}>
+            <div className="bar" style={{ height: `${val * 100}%` }} />
             {hind?.[i] != null && <div className="dot" style={{ bottom: `${hind[i]}%` }} />}
-            <span>{MONTHS[i]}</span>
+            <span>{months[i]}</span>
           </div>
         ))}
       </div>
-      <p className="fine">Bars: seasonal activity prior · dots: mean daily best score from the 1-year model hindcast · striped: spawning months.</p>
+      <p className="fine">{t('sp.monthsNote')}</p>
 
       <div className="rec-grid">
-        <div><span>Bait now</span>{s.tackleNow.bait.join(', ')}</div>
-        <div><span>Technique</span>{s.tackleNow.technique}</div>
-        <div><span>Hooks & tackle</span>{s.tackleNow.tackle}</div>
+        <div><span>{t('sp.baitNow')}</span>{s.tackleNow.bait.join(', ')}</div>
+        <div><span>{t('p.technique')}</span>{s.tackleNow.technique}</div>
+        <div><span>{t('sp.hooks')}</span>{s.tackleNow.tackle}</div>
       </div>
-      <p className="sp-text"><b>Feeding:</b> {s.feeding} <b>Timing:</b> {s.bestHoursNote}</p>
-      {s.explanation && s.explanation.negative.length > 0 && <p className="fine">Limiting now: {s.explanation.negative.join(' · ')}</p>}
-      {s.allTechniques.length > 1 && <p className="fine">Other techniques: {s.allTechniques.filter((t) => t !== s.tackleNow.technique).join(', ')}</p>}
+      <p className="sp-text"><b>{t('sp.feeding')}</b> {s.feeding} <b>{t('sp.timing')}</b> {s.bestHoursNote}</p>
+      {s.explanation && s.explanation.negative.length > 0 && <p className="fine">{t('sp.limiting', { x: s.explanation.negative.join(' · ') })}</p>}
+      {s.allTechniques.length > 1 && <p className="fine">{t('sp.otherTech', { x: s.allTechniques.filter((x) => x !== s.tackleNow.technique).join(', ') })}</p>}
     </article>
   );
 }
 
 export function SpeciesTab({ p }: { p: Profile }) {
+  const { t } = useI18n();
   const sorted = [...p.species].sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   return (
     <>
-      <p className="fine">Species lists are a starter dataset: “documented” species are widely reported for this water; others are assumed from basin and habitat and will be confirmed by verified catch reports.</p>
+      <p className="fine">{t('sp.disclaimer')}</p>
       {sorted.map((s) => <SpeciesCard key={s.id} s={s} />)}
-      <p className="fine">Photos: Wikipedia (see linked page for author and license).</p>
+      <p className="fine">{t('sp.photos')}</p>
     </>
   );
 }

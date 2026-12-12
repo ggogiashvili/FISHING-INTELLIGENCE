@@ -1,5 +1,5 @@
 import { db, nowIso, tx } from '../db/db.ts';
-import { SEED_LOCATIONS } from '../domain/locations.seed.ts';
+import { SAFETY_KA, SEED_LOCATIONS } from '../domain/locations.seed.ts';
 import { SPECIES_BY_ID } from '../domain/species.ts';
 import { MODEL_VERSION } from '../engine/score.ts';
 
@@ -26,6 +26,8 @@ export function seed() {
         upSp.run(l.id, sid, ab, ev);
       }
     }
+    const upKa = db.prepare('UPDATE locations SET safety_ka = ? WHERE id = ?');
+    for (const [id, text] of Object.entries(SAFETY_KA)) upKa.run(text, id);
     db.prepare(`INSERT OR IGNORE INTO model_versions(id, created_at, description) VALUES (?,?,?)`)
       .run(MODEL_VERSION, t, 'Knowledge-based weighted geometric model; species-specific factor parameters; uncalibrated.');
   });

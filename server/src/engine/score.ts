@@ -5,6 +5,7 @@ import {
   pressureFactor, reportsFactor, seasonFactor, solunarFactor, waterTempFactor, windFactor,
   type FactorResult,
 } from './factors.ts';
+import { msg, render, t, type Lang, type Msg } from '../i18n/messages.ts';
 
 export const MODEL_VERSION = 'fi-heuristic-1.0.0';
 
@@ -22,21 +23,21 @@ export interface HourPrediction {
   ts: string;
   score: number;
   confidence: number;
-  safety: string[];
+  safety: Msg[];
   species: SpeciesScore[]; // sorted desc
 }
 
-export function scoreLabel(score: number) {
-  if (score >= 90) return 'Excellent';
-  if (score >= 75) return 'Very good';
-  if (score >= 60) return 'Good';
-  if (score >= 40) return 'Moderate';
-  if (score >= 20) return 'Poor';
-  return 'Very poor';
+export function scoreLabel(score: number, lang: Lang = 'en') {
+  const k = score >= 90 ? 'excellent' : score >= 75 ? 'veryGood' : score >= 60 ? 'good' : score >= 40 ? 'moderate' : score >= 20 ? 'poor' : 'veryPoor';
+  return t(lang, `score.${k}`);
 }
 
-export function confidenceLabel(c: number) {
-  return c >= 0.7 ? 'High' : c >= 0.5 ? 'Medium' : 'Low';
+export function confidenceLabel(c: number, lang: Lang = 'en') {
+  return t(lang, c >= 0.7 ? 'conf.high' : c >= 0.5 ? 'conf.medium' : 'conf.low');
+}
+
+export function activityLabel(a: number, lang: Lang = 'en') {
+  return t(lang, a >= 0.8 ? 'act.high' : a >= 0.6 ? 'act.moderate' : a >= 0.4 ? 'act.low' : 'act.veryLow');
 }
 
 function geoMean(fs: FactorResult[]) {
@@ -101,17 +102,18 @@ export function scoreHour(
   }
   species.sort((a, b) => b.score - a.score);
 
-  const safety: string[] = [];
-  if (isThunder(c.w.weatherCode)) safety.push('Thunderstorm expected — stay away from open water.');
-  if ((c.w.gustMs ?? 0) >= 17) safety.push(`Gusts up to ${Math.round(c.w.gustMs!)} m/s — boating unsafe.`);
-  if (c.ice) safety.push('Possible ice cover — verify ice thickness before stepping on it.');
+  const safety: Msg[] = [];
+  const dangerous = isThunder(c.w.weatherCode) || (c.w.gustMs ?? 0) >= 17;
+  if (isThunder(c.w.weatherCode)) safety.push(msg('safety.thunder'));
+  if ((c.w.gustMs ?? 0) >= 17) safety.push(msg('safety.gusts', { g: Math.round(c.w.gustMs!) }));
+  if (c.ice) safety.push(msg('safety.ice'));
 
   let score = 0;
   if (species.length) {
     const top3 = species.slice(0, 3);
     score = 0.8 * species[0].score + 0.2 * (top3.reduce((a, b) => a + b.score, 0) / top3.length);
   }
-  if (safety.some((x) => x.startsWith('Thunderstorm') || x.startsWith('Gusts'))) score = Math.min(score, 25);
+  if (dangerous) score = Math.min(score, 25);
 
   const topEvidence = species.length ? speciesHere.find((x) => x.speciesId === species[0].id)?.evidence ?? 'assumed' : 'assumed';
   return {
@@ -125,29 +127,36 @@ export function scoreHour(
 
 // ── Explanations & recommendations ───────────────────────────────────────────
 
-export function explain(sp: SpeciesScore) {
+export function explain(sp: SpeciesScore, lang: Lang = 'en') {
+  const r = explainMsgs(sp);
+  return { positive: r.positive.map((m) => render(lang, m)), negative: r.negative.map((m) => render(lang, m)) };
+}
+
+function explainMsgs(sp: SpeciesScore) {
   const ranked = sp.factors
     .filter((x) => x.weight > 0)
-    .map((x) => ({ ...x, impact: x.weight * Math.log(x.value) }));
+    .map((x) => ({ ...x, impact: x.weight * Math.log(x.value) })) as (FactorResult & { impact: number })[];
   const positive = ranked.filter((x) => x.value >= 0.9 && x.tone !== 'neutral').sort((a, b) => b.weight - a.weight).slice(0, 4).map((x) => x.note);
   const negative = ranked.filter((x) => x.value < 0.75).sort((a, b) => a.impact - b.impact).slice(0, 4).map((x) => x.note);
   return { positive, negative };
 }
 
-export function pickTackle(s: Species, c: { waterTempC: number | null; turbidity: number; ice: boolean; night: boolean; month: number }): TackleRule {
+/** Index of the first tackle rule that matches current conditions (rules are ordered specific → general). */
+export function pickTackle(s: Species, c: { waterTempC: number | null; turbidity: number; ice: boolean; night: boolean; month: number }): number {
   const t = c.waterTempC ?? 12;
-  for (const r of s.tackle) {
+  for (let i = 0; i < s.tackle.length; i++) {
+    const r: TackleRule = s.tackle[i];
     const w = r.when;
-    if (!w) return r;
+    if (!w) return i;
     if (w.ice !== undefined && w.ice !== c.ice) continue;
     if (w.murky !== undefined && w.murky !== c.turbidity > 0.4) continue;
     if (w.night !== undefined && w.night !== c.night) continue;
     if (w.tempMin !== undefined && t < w.tempMin) continue;
     if (w.tempMax !== undefined && t > w.tempMax) continue;
     if (w.months && !w.months.includes(c.month)) continue;
-    return r;
+    return i;
   }
-  return s.tackle[s.tackle.length - 1];
+  return s.tackle.length - 1;
 }
 
 export interface Window { start: string; end: string; peak: number }

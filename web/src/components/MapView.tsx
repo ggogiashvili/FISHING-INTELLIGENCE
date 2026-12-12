@@ -2,20 +2,34 @@ import { useEffect, useRef } from 'react';
 import maplibregl, { type GeoJSONSource, type Map as MLMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { scoreColorExpr } from '../lib/format';
+import type { OsmLayers } from '../api';
+import { useI18n, type Lang } from '../i18n';
 
-export interface MapPoint { id: string; name: string; lat: number; lon: number; score: number | null; waterType: string }
+export interface MapPoint { id: string; name: string; lat: number; lon: number; score: number | null; waterType: string; fav: boolean }
+export interface LayerVisibility { slipway: boolean; fishing_spot: boolean; protected: boolean }
 
 interface Props {
   points: MapPoint[];
   selectedId: string | null;
   heatmap: boolean;
   me: { lat: number; lon: number } | null;
+  osm: OsmLayers | null;
+  layers: LayerVisibility;
   onSelect: (id: string) => void;
   flyTo: { lat: number; lon: number; zoom?: number; seq: number } | null;
 }
 
 const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const GEORGIA_BOUNDS: [[number, number], [number, number]] = [[39.9, 41.0], [46.8, 43.6]];
+const OWN_LAYERS = new Set(['heat', 'clusters', 'cluster-count', 'sel-halo', 'points', 'point-label', 'point-name', 'fav-star', 'me-halo', 'me',
+  'osm-area-fill', 'osm-area-line', 'osm-slipway', 'osm-spot']);
+const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+const FALLBACK_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+  sources: {},
+  layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#dfe7ea' } }],
+};
 
 function toGeoJSON(points: MapPoint[]): GeoJSON.FeatureCollection {
   return {
@@ -24,19 +38,34 @@ function toGeoJSON(points: MapPoint[]): GeoJSON.FeatureCollection {
       type: 'Feature',
       id: p.id,
       geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
-      properties: { id: p.id, name: p.name, score: p.score ?? -1, label: p.score == null ? '–' : String(Math.round(p.score)), wt: p.waterType },
+      properties: { id: p.id, name: p.name, score: p.score ?? -1, label: p.score == null ? '–' : String(Math.round(p.score)), wt: p.waterType, fav: p.fav ? 1 : 0 },
     })),
   };
 }
 
-export function MapView({ points, selectedId, heatmap, me, onSelect, flyTo }: Props) {
+/** Switch basemap labels to Georgian or English names where OSM has them. */
+function localizeBasemap(map: MLMap, lang: Lang) {
+  const field: any = lang === 'ka'
+    ? ['coalesce', ['get', 'name:ka'], ['get', 'name']]
+    : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']];
+  for (const layer of map.getStyle().layers ?? []) {
+    if (layer.type !== 'symbol' || OWN_LAYERS.has(layer.id)) continue;
+    const tf = map.getLayoutProperty(layer.id, 'text-field');
+    if (tf && JSON.stringify(tf).includes('name')) map.setLayoutProperty(layer.id, 'text-field', field);
+  }
+}
+
+export function MapView({ points, selectedId, heatmap, me, osm, layers, onSelect, flyTo }: Props) {
+  const { lang, t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MLMap | null>(null);
   const readyRef = useRef(false);
-  const latest = useRef({ points, selectedId, heatmap, me });
-  latest.current = { points, selectedId, heatmap, me };
+  const latest = useRef({ points, selectedId, heatmap, me, osm, layers, lang });
+  latest.current = { points, selectedId, heatmap, me, osm, layers, lang };
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
+  const tRef = useRef(t);
+  tRef.current = t;
 
   useEffect(() => {
     const map = new maplibregl.Map({
@@ -51,14 +80,30 @@ export function MapView({ points, selectedId, heatmap, me, onSelect, flyTo }: Pr
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }), 'bottom-left');
 
-    map.on('load', () => {
+    let setupDone = false;
+    const setup = () => {
+      if (setupDone) return;
+      setupDone = true;
       const data = toGeoJSON(latest.current.points);
+      map.addSource('osm-areas', { type: 'geojson', data: EMPTY });
+      map.addSource('osm-points', { type: 'geojson', data: EMPTY });
       map.addSource('locs', {
         type: 'geojson', data, cluster: true, clusterRadius: 42, clusterMaxZoom: 9,
         clusterProperties: { maxScore: ['max', ['get', 'score']] },
       });
       map.addSource('heat', { type: 'geojson', data });
-      map.addSource('me', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addSource('me', { type: 'geojson', data: EMPTY });
+
+      map.addLayer({ id: 'osm-area-fill', type: 'fill', source: 'osm-areas', paint: { 'fill-color': '#2e9e5b', 'fill-opacity': 0.12 } });
+      map.addLayer({ id: 'osm-area-line', type: 'line', source: 'osm-areas', paint: { 'line-color': '#1f7a45', 'line-width': 1.4, 'line-dasharray': [3, 2] } });
+      map.addLayer({
+        id: 'osm-spot', type: 'circle', source: 'osm-points', filter: ['==', ['get', 'kind'], 'fishing_spot'], minzoom: 7,
+        paint: { 'circle-radius': 4.5, 'circle-color': '#ffffff', 'circle-stroke-color': '#0b6e99', 'circle-stroke-width': 2 },
+      });
+      map.addLayer({
+        id: 'osm-slipway', type: 'circle', source: 'osm-points', filter: ['==', ['get', 'kind'], 'slipway'], minzoom: 7,
+        paint: { 'circle-radius': 5.5, 'circle-color': '#3898ff', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 },
+      });
 
       map.addLayer({
         id: 'heat', type: 'heatmap', source: 'heat', layout: { visibility: 'none' },
@@ -93,7 +138,8 @@ export function MapView({ points, selectedId, heatmap, me, onSelect, flyTo }: Pr
         paint: {
           'circle-color': ['case', ['<', ['get', 'score'], 0], '#6b7d8a', scoreColorExpr(['get', 'score'])],
           'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 12, 12, 17],
-          'circle-stroke-width': 2.5, 'circle-stroke-color': 'rgba(11,26,36,0.9)',
+          'circle-stroke-width': ['case', ['==', ['get', 'fav'], 1], 3.5, 2.5],
+          'circle-stroke-color': ['case', ['==', ['get', 'fav'], 1], '#ffd54f', 'rgba(11,26,36,0.9)'],
         },
       });
       map.addLayer({
@@ -117,14 +163,36 @@ export function MapView({ points, selectedId, heatmap, me, onSelect, flyTo }: Pr
         map.easeTo({ center: (f.geometry as GeoJSON.Point).coordinates as [number, number], zoom });
       });
       map.on('click', 'points', (e) => { const id = e.features?.[0]?.properties?.id; if (id) onSelectRef.current(id); });
-      for (const l of ['clusters', 'points']) {
+
+      const popup = (e: maplibregl.MapLayerMouseEvent) => {
+        if (map.queryRenderedFeatures(e.point, { layers: ['points', 'clusters'] }).length) return;
+        const f = e.features?.[0];
+        if (!f) return;
+        const kind = f.properties?.kind as string;
+        const el = document.createElement('div');
+        const b = document.createElement('b');
+        b.textContent = f.properties?.name || tRef.current(`osm.${kind}`);
+        const s = document.createElement('div');
+        s.className = 'pop-sub';
+        s.textContent = `${tRef.current(`osm.${kind}`)} · © OpenStreetMap`;
+        el.append(b, s);
+        new maplibregl.Popup({ closeButton: false, maxWidth: '260px' }).setLngLat(e.lngLat).setDOMContent(el).addTo(map);
+      };
+      for (const l of ['osm-slipway', 'osm-spot', 'osm-area-fill']) map.on('click', l, popup);
+      for (const l of ['clusters', 'points', 'osm-slipway', 'osm-spot']) {
         map.on('mouseenter', l, () => (map.getCanvas().style.cursor = 'pointer'));
         map.on('mouseleave', l, () => (map.getCanvas().style.cursor = ''));
       }
       readyRef.current = true;
+      localizeBasemap(map, latest.current.lang);
       sync();
-    });
-    return () => { readyRef.current = false; map.remove(); };
+      syncOsm();
+    };
+    // Add our layers as soon as the style is ready — don't wait for every basemap tile ('load').
+    map.on('style.load', setup);
+    // If the basemap style can't be fetched, keep the app usable on a plain background.
+    const fallback = setTimeout(() => { if (!setupDone) map.setStyle(FALLBACK_STYLE); }, 10_000);
+    return () => { clearTimeout(fallback); readyRef.current = false; map.remove(); };
   }, []);
 
   function sync() {
@@ -136,14 +204,30 @@ export function MapView({ points, selectedId, heatmap, me, onSelect, flyTo }: Pr
     (map.getSource('heat') as GeoJSONSource).setData(data);
     map.setFilter('sel-halo', ['all', ['!', ['has', 'point_count']], ['==', ['get', 'id'], selectedId ?? '']]);
     map.setLayoutProperty('heat', 'visibility', heatmap ? 'visible' : 'none');
-    for (const l of ['clusters', 'cluster-count']) map.setPaintProperty(l, l === 'clusters' ? 'circle-opacity' : 'text-opacity', heatmap ? 0.35 : 1);
+    map.setPaintProperty('clusters', 'circle-opacity', heatmap ? 0.35 : 1);
+    map.setPaintProperty('cluster-count', 'text-opacity', heatmap ? 0.35 : 1);
     (map.getSource('me') as GeoJSONSource).setData({
       type: 'FeatureCollection',
       features: me ? [{ type: 'Feature', geometry: { type: 'Point', coordinates: [me.lon, me.lat] }, properties: {} }] : [],
     });
   }
 
+  function syncOsm() {
+    const map = mapRef.current;
+    if (!map || !readyRef.current) return;
+    const { osm, layers } = latest.current;
+    (map.getSource('osm-areas') as GeoJSONSource).setData(osm?.areas ?? EMPTY);
+    (map.getSource('osm-points') as GeoJSONSource).setData(osm?.points ?? EMPTY);
+    const vis = (v: boolean) => (v ? 'visible' : 'none');
+    map.setLayoutProperty('osm-area-fill', 'visibility', vis(layers.protected));
+    map.setLayoutProperty('osm-area-line', 'visibility', vis(layers.protected));
+    map.setLayoutProperty('osm-slipway', 'visibility', vis(layers.slipway));
+    map.setLayoutProperty('osm-spot', 'visibility', vis(layers.fishing_spot));
+  }
+
   useEffect(sync, [points, selectedId, heatmap, me]);
+  useEffect(syncOsm, [osm, layers]);
+  useEffect(() => { if (mapRef.current && readyRef.current) localizeBasemap(mapRef.current, lang); }, [lang]);
 
   useEffect(() => {
     if (flyTo && mapRef.current) mapRef.current.flyTo({ center: [flyTo.lon, flyTo.lat], zoom: flyTo.zoom ?? 10, speed: 1.4 });

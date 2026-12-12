@@ -59,7 +59,7 @@ export function sunTimes(date: Date, lat: number, lon: number) {
   };
 }
 
-export function moonPhaseName(phase: number): string {
-  const names = ['New moon', 'Waxing crescent', 'First quarter', 'Waxing gibbous', 'Full moon', 'Waning gibbous', 'Last quarter', 'Waning crescent'];
-  return names[Math.round(phase * 8) % 8];
+/** Index 0..7 into the moon-phase names (translated by the i18n layer as moon.N). */
+export function moonPhaseIndex(phase: number): number {
+  return Math.round(phase * 8) % 8;
 }

@@ -1,5 +1,6 @@
 import { db, nowIso } from '../db/db.ts';
 import { MODEL_VERSION } from './score.ts';
+import { t, type Lang } from '../i18n/messages.ts';
 
 /**
  * Score → catch-probability calibration.
@@ -66,7 +67,7 @@ export function probabilityFor(score: number, cal: Calibration | null): number |
   return Math.round(sigmoid(cal.a + cal.b * (score / 100)) * 1000) / 10;
 }
 
-export function calibrationStatus() {
+export function calibrationStatus(lang: Lang = 'en') {
   const cal = currentCalibration();
   const verified = (db.prepare(`SELECT COUNT(*) AS n FROM catch_reports WHERE status='verified' AND model_version = ?`).get(MODEL_VERSION) as { n: number }).n;
   return {
@@ -75,7 +76,7 @@ export function calibrationStatus() {
     required: MIN_REPORTS,
     brier: cal?.brier ?? null,
     message: cal
-      ? `Probability calibrated on ${cal.n} verified reports (Brier ${cal.brier.toFixed(3)}).`
-      : `Not yet calibrated: ${verified} / ${MIN_REPORTS} verified catch reports. Scores are relative suitability, not probabilities.`,
+      ? t(lang, 'cal.yes', { n: cal.n, b: cal.brier.toFixed(3) })
+      : t(lang, 'cal.no', { v: verified, r: MIN_REPORTS }),
   };
 }
