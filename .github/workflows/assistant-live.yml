@@ -1,0 +1,69 @@
+# Live check of the AI assistant against the Claude API, authenticated with
+# Workload Identity Federation (GitHub OIDC → short-lived Anthropic token). No API key is stored.
+#
+# Runs on manual dispatch, and on pushes to main that change the assistant. Each run asks two
+# questions and costs a few cents of Claude usage; the job summary shows answers and cost.
+#
+# Setup (once): in Settings → Secrets and variables → Actions → Variables, add
+#   ANTHROPIC_FEDERATION_RULE_ID   fdrl_...   (the federation rule for this repository)
+#   ANTHROPIC_ORGANIZATION_ID      your Anthropic organization ID (UUID)
+#   ANTHROPIC_SERVICE_ACCOUNT_ID   svac_...   (optional: the rule's target service account)
+#   ANTHROPIC_WORKSPACE_ID         wrkspc_... (only if the rule covers several workspaces)
+# The job is skipped until ANTHROPIC_FEDERATION_RULE_ID is set.
+name: Assistant live check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - server/src/assistant/**
+      - server/src/api/assistantRoutes.ts
+      - server/scripts/assistant-live.ts
+
+permissions:
+  id-token: write   # lets the job request a GitHub OIDC token
+  contents: read
+
+concurrency:
+  group: assistant-live
+  cancel-in-progress: true
+
+jobs:
+  live:
+    if: vars.ANTHROPIC_FEDERATION_RULE_ID != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+      ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+      ANTHROPIC_IDENTITY_TOKEN_FILE: /tmp/gha-jwt
+      DB_PATH: /tmp/fishing-live.db
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 23
+          cache: npm
+      - run: npm ci
+
+      - name: Set optional federation IDs
+        env:
+          SA: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          WS: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+        run: |
+          # Only export them when configured: an empty value is not the same as unset.
+          if [ -n "$SA" ]; then echo "ANTHROPIC_SERVICE_ACCOUNT_ID=$SA" >> "$GITHUB_ENV"; fi
+          if [ -n "$WS" ]; then echo "ANTHROPIC_WORKSPACE_ID=$WS" >> "$GITHUB_ENV"; fi
+
+      # GitHub's token expires ~5 minutes after issue, so fetch it right before use.
+      # The SDK exchanges it once (single-use JTI) for an Anthropic token that lasts the run.
+      - name: Fetch GitHub OIDC token
+        run: |
+          curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" \
+            | jq -r .value > "$ANTHROPIC_IDENTITY_TOKEN_FILE"
+
+      - name: Ask the assistant (English + Georgian)
+        working-directory: server
+        run: npx tsx scripts/assistant-live.ts

@@ -62,6 +62,13 @@ Usage is billed to your Claude Console organization. Limits: 15 messages/hour an
 moderators (see `server/src/api/assistantRoutes.ts`). Token usage per turn is logged in the `assistant_usage` table.
 Smoke-test the tools without the API: `npx tsx scripts/assistant-smoke.ts` (in `server/`, with `DISABLE_SCHEDULER=1`).
 
+### Continuous integration
+
+- `.github/workflows/ci.yml` — typecheck, unit tests and web build on every push and pull request (no credentials).
+- `.github/workflows/assistant-live.yml` — asks the live assistant one English and one Georgian question and reports
+  answers and cost in the job summary. It signs in to Claude with **Workload Identity Federation** (GitHub OIDC), so no
+  API key is stored. Configure the repository variables listed at the top of that file; the job is skipped until then.
+
 ### Maintenance commands
 
 ```bash
