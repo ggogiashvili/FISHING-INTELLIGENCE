@@ -7,12 +7,14 @@ import './db/db.ts';
 import { seed } from './pipeline/seed.ts';
 import { routes } from './api/routes.ts';
 import { userRoutes } from './api/userRoutes.ts';
+import { assistantRoutes } from './api/assistantRoutes.ts';
 import { runPipeline } from './pipeline/jobs.ts';
 
 const app = Fastify({ logger: { level: 'info' } });
 await app.register(cors, { origin: true });
 await app.register(routes);
 await app.register(userRoutes);
+await app.register(assistantRoutes);
 
 if (existsSync(config.webDist)) {
   await app.register(fastifyStatic, { root: config.webDist });

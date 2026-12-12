@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type Grid, type LocationSummary, type Meta, type OsmLayers } from './api';
 import { MapView, type LayerVisibility, type MapPoint } from './components/MapView';
 import { Timeline } from './components/Timeline';
+import { AssistantPanel } from './components/AssistantPanel';
 import { LocationPanel } from './components/LocationPanel';
 import { AccountModal, AuthModal, CompareModal, ModerationModal, StatusModal } from './components/Modals';
 import { BANDS, BAND_LABELS, fmtAgo, haversineKm, scoreColor } from './lib/format';
@@ -47,6 +48,7 @@ export function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [flyTo, setFlyTo] = useState<{ lat: number; lon: number; zoom?: number; seq: number } | null>(null);
   const [listOpen, setListOpen] = useState(true);
+  const [assistant, setAssistant] = useState<'closed' | 'open' | 'hidden'>('closed');
   const [loadErr, setLoadErr] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -242,6 +244,16 @@ export function App() {
         <span className="legend-note">{t('legend.note')}</span>
       </div>
 
+      {assistant !== 'open' && (
+        <button className="assistant-fab" onClick={() => { setSelected(null); setAssistant('open'); }}>🎣 {t('as.open')}</button>
+      )}
+      {assistant !== 'closed' && (
+        <div style={{ display: assistant === 'open' && !selected ? 'contents' : 'none' }}>
+          <AssistantPanel locs={locs} me={me} onClose={() => setAssistant('closed')}
+            onShowLocation={(id) => { setAssistant('hidden'); select(id); }} />
+        </div>
+      )}
+
       {compare.length > 0 && <button className="compare-tray" onClick={() => setModal('compare')}>{t('compare.n', { n: compare.length })}</button>}
 
       {grid && <Timeline hours={grid.hours} nowIndex={grid.nowIndex} index={idx} onChange={setIdx} playing={playing} onPlay={setPlaying} />}
@@ -252,7 +264,7 @@ export function App() {
           distanceKm={me && selLoc ? haversineKm(me, selLoc) : null}
           inCompare={compare.includes(selected)}
           onToggleCompare={() => setCompare((c) => (c.includes(selected) ? c.filter((x) => x !== selected) : [...c, selected].slice(-4)))}
-          onClose={() => setSelected(null)}
+          onClose={() => { setSelected(null); if (assistant === 'hidden') setAssistant('open'); }}
           onNeedLogin={() => setModal('auth')}
         />
       )}

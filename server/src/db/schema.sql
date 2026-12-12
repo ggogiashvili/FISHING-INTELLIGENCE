@@ -216,3 +216,19 @@ CREATE TABLE IF NOT EXISTS osm_features (
 CREATE INDEX IF NOT EXISTS idx_alerts_loc ON alert_rules(location_id, active);
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_osm_kind ON osm_features(kind);
+
+-- ── Phase 3: AI assistant usage log (tokens per turn, for cost monitoring and rate limits) ──
+CREATE TABLE IF NOT EXISTS assistant_usage (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id    TEXT NOT NULL,
+  owner              TEXT NOT NULL,
+  model              TEXT NOT NULL,
+  input_tokens       INTEGER NOT NULL,
+  output_tokens      INTEGER NOT NULL,
+  cache_read_tokens  INTEGER NOT NULL,
+  cache_write_tokens INTEGER NOT NULL,
+  rounds             INTEGER NOT NULL,
+  stop               TEXT,
+  created_at         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assistant_owner ON assistant_usage(owner, created_at);

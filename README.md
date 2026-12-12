@@ -44,6 +44,24 @@ Tests: `npm test`
 | `ADMIN_TOKEN` | — | Protects `POST /api/admin/run-pipeline` (otherwise localhost only) |
 | `ADMIN_EMAIL` | — | The account registered with this email becomes admin. **If unset, the first account registered becomes admin.** |
 
+### AI fishing assistant (Claude)
+
+The assistant (🎣 button) answers questions such as "Where should I fish tomorrow morning?" in Georgian or English,
+using the platform's own data through read-only tools. It runs on `claude-opus-5-5` via the Anthropic SDK.
+
+Give the **server** Anthropic credentials, either way:
+
+1. `ant auth login` (Anthropic CLI; sign in with a Claude Console account — the SDK picks it up automatically), or
+2. an API key from https://platform.claude.com/keys/api-keys, set only for the server process:
+
+```powershell
+$env:ANTHROPIC_API_KEY = "<your key>"; npm start
+```
+
+Usage is billed to your Claude Console organization. Limits: 15 messages/hour anonymous, 60 signed-in, 200 for
+moderators (see `server/src/api/assistantRoutes.ts`). Token usage per turn is logged in the `assistant_usage` table.
+Smoke-test the tools without the API: `npx tsx scripts/assistant-smoke.ts` (in `server/`, with `DISABLE_SCHEDULER=1`).
+
 ### Maintenance commands
 
 ```bash
@@ -78,6 +96,9 @@ npm run cli -w server -- make-admin you@example.com
 | `POST /api/auth/register` · `login` · `logout`, `GET /api/auth/me` | Accounts (session cookie) |
 | `/api/me/favorites`, `/api/me/alerts`, `/api/me/notifications`, `/api/me/reports` | Personal data |
 | `/api/mod/reports`, `/api/admin/users`, `/api/admin/osm-import` | Moderation and administration |
+
+| `POST /api/assistant/chat` | AI assistant turn, streamed as server-sent events (`meta`, `text`, `tool`, `locations`, `done`, `error`) |
+| `GET /api/assistant/status` | Model, credential hint and your hourly usage |
 
 All read endpoints accept `?lang=ka` or `?lang=en`.
 

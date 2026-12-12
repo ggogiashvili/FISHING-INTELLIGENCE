@@ -105,6 +105,13 @@ const en: Dict = {
   'mod.scoreThen': 'score then: {s}', 'mod.empty': 'Queue is empty.', 'mod.users': 'Users', 'mod.osm': 'Run OSM import',
   'mod.osmRunning': 'Importing from OpenStreetMap… (can take a few minutes)', 'mod.caught': 'caught', 'mod.blank': 'no catch',
   'mod.promoted': 'Reporter promoted to trusted.', 'mod.reports': 'Reports',
+  'as.open': 'Ask the assistant', 'as.title': 'Fishing assistant', 'as.subtitle': 'Answers from live platform data',
+  'as.intro': 'Ask where and when to fish, which species are active, what bait to use, or compare places. Answers come from the platform’s forecasts and data, with their confidence.',
+  'as.placeholder': 'Ask about fishing in Georgia…', 'as.send': 'Send', 'as.new': 'New chat', 'as.thinking': 'Checking the data…',
+  'as.failed': 'Connection lost. Please try again.',
+  'as.notConfigured': 'The assistant is not connected to Claude on this server yet (no Anthropic credentials found).',
+  'as.shareLocation': 'Share my map location with the assistant', 'as.noLocation': 'Tip: press “Near me” on the map for distance-based answers.',
+  'as.disclaimer': 'AI assistant ({model}) — can make mistakes; check safety and local rules',
   'lang.switch': 'ქართული',
 };
 
@@ -210,6 +217,13 @@ const ka: Dict = {
   'mod.scoreThen': 'მაშინდელი ქულა: {s}', 'mod.empty': 'რიგი ცარიელია.', 'mod.users': 'მომხმარებლები', 'mod.osm': 'OSM-ის იმპორტი',
   'mod.osmRunning': 'მიმდინარეობს იმპორტი OpenStreetMap-დან… (შეიძლება რამდენიმე წუთი დასჭირდეს)', 'mod.caught': 'დაიჭირა', 'mod.blank': 'ვერ დაიჭირა',
   'mod.promoted': 'ავტორი სანდო მომხსენებლად დაწინაურდა.', 'mod.reports': 'ანგარიშები',
+  'as.open': 'ჰკითხე ასისტენტს', 'as.title': 'თევზაობის ასისტენტი', 'as.subtitle': 'პასუხები პლატფორმის მიმდინარე მონაცემებით',
+  'as.intro': 'ჰკითხეთ, სად და როდის ითევზაოთ, რომელი სახეობებია აქტიური, რა სატყუარა გამოიყენოთ, ან შეადარეთ ადგილები. პასუხები ეფუძნება პლატფორმის პროგნოზებსა და მონაცემებს და მიუთითებს მათ სანდოობას.',
+  'as.placeholder': 'იკითხეთ საქართველოში თევზაობის შესახებ…', 'as.send': 'გაგზავნა', 'as.new': 'ახალი საუბარი', 'as.thinking': 'მონაცემების შემოწმება…',
+  'as.failed': 'კავშირი გაწყდა. სცადეთ ხელახლა.',
+  'as.notConfigured': 'ამ სერვერზე ასისტენტი ჯერ არ არის დაკავშირებული Claude-თან (Anthropic-ის მონაცემები ვერ მოიძებნა).',
+  'as.shareLocation': 'ჩემი მდებარეობის გაზიარება ასისტენტთან', 'as.noLocation': 'რჩევა: მანძილზე დაფუძნებული პასუხებისთვის რუკაზე დააჭირეთ „ჩემთან ახლოს“.',
+  'as.disclaimer': 'AI ასისტენტი ({model}) — შეიძლება შეცდეს; გადაამოწმეთ უსაფრთხოება და ადგილობრივი წესები',
   'lang.switch': 'English',
 };
 
