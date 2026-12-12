@@ -247,6 +247,9 @@ export async function* runTurn(conv: Conversation, userText: string, ctx: ToolCt
 export function credentialsHint(): boolean {
   if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_PROFILE) return true;
   if (process.env.ANTHROPIC_FEDERATION_RULE_ID) return true;
-  // `ant auth login` stores profiles here; the SDK reads them automatically.
-  return existsSync(join(homedir(), '.config', 'anthropic'));
+  // `ant auth login` stores profiles here (Windows: %APPDATA%\Anthropic); the SDK reads them automatically.
+  const dirs = [join(homedir(), '.config', 'anthropic')];
+  if (process.env.APPDATA) dirs.push(join(process.env.APPDATA, 'Anthropic'));
+  if (process.env.ANTHROPIC_CONFIG_DIR) dirs.push(process.env.ANTHROPIC_CONFIG_DIR);
+  return dirs.some((d) => existsSync(d));
 }
