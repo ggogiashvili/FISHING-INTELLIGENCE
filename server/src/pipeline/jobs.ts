@@ -158,9 +158,11 @@ export function recompute(locs: LocationRow[]) {
           if (old && Math.abs(old.score - p.score) >= 10) changes.push({ id: loc.id, from: old.score, to: p.score });
         }
       });
+      // Past days come from Open-Meteo analysis data (skip 14 warm-up days for the water model).
+      const warmupEnd = r.conds[0] ? localParts(new Date(Date.parse(r.conds[0].ts) + 14 * 86400_000).toISOString()).date : todayLocal;
       for (const d of dailyAggregate(r.preds, r.conds.map((c) => c.w.tempC), r.conds.map((c) => c.w.precipMm))) {
-        if (d.date < todayLocal) continue;
-        ud.run(loc.id, d.date, 'forecast', MODEL_VERSION, d.best, d.mean, d.bestHour, d.temp, d.precip, JSON.stringify(d.species));
+        if (d.date < warmupEnd) continue;
+        ud.run(loc.id, d.date, d.date < todayLocal ? 'analysis' : 'forecast', MODEL_VERSION, d.best, d.mean, d.bestHour, d.temp, d.precip, JSON.stringify(d.species));
       }
     });
   }

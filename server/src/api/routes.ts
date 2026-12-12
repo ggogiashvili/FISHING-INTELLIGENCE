@@ -236,10 +236,11 @@ export async function routes(app: FastifyInstance) {
     const rows = db.prepare(`SELECT date, kind, best_score, mean_score, best_hour, temp_mean_c, precip_mm, species FROM daily_scores
       WHERE location_id = ? ORDER BY date`).all(loc.id) as any[];
     // Prefer forecast for future dates and hindcast for the past; forecast-of-the-day is kept as record where no hindcast exists yet.
+    const rank: Record<string, number> = { hindcast: 3, analysis: 2, forecast: 1 };
     const byDate = new Map<string, any>();
     for (const r of rows) {
       const ex = byDate.get(r.date);
-      if (!ex || r.kind === 'hindcast') byDate.set(r.date, r);
+      if (!ex || (rank[r.kind] ?? 0) > (rank[ex.kind] ?? 0)) byDate.set(r.date, r);
     }
     const daily = [...byDate.values()].map((r) => ({
       date: r.date, kind: r.kind, best: Math.round(r.best_score), mean: Math.round(r.mean_score), bestHour: r.best_hour,
@@ -257,7 +258,7 @@ export async function routes(app: FastifyInstance) {
     const avg = (a: number[]) => (a.length ? Math.round((a.reduce((x, y) => x + y, 0) / a.length) * 10) / 10 : null);
     return {
       location: { id: loc.id, name: loc.name },
-      notice: 'Past dates are model hindcasts from ERA5 reanalysis weather (what the model would have predicted), not observed catches. Future dates are forecasts.',
+      notice: 'Past dates are model hindcasts (ERA5 reanalysis, or recent weather analysis for the last ~2 weeks): what the model would have predicted, not observed catches. Future dates are forecasts.',
       daily,
       monthly: [...monthly.entries()].map(([month, e]) => ({
         month, days: e.best.length, meanScore: avg(e.mean), meanBest: avg(e.best), tempC: avg(e.temp),

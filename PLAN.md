@@ -112,7 +112,7 @@ only if it beats the previous one on held-out data.
 
 | Phase | Scope | Status |
 |---|---|---|
-| **1 — Core vertical slice** | DB schema, providers (Open-Meteo, MET Norway, GloFAS, astronomy), 15-min pipeline with QC & source health, species knowledge base (14 species), ~40 seed locations, scoring engine, REST API, SSE, map with clustering/heatmap/filters/search/GPS/timeline, location profile with live/24 h/7-day forecast, species intelligence, recommendations, catch reports, CSV export, 1-year hindcast analytics | **In progress** |
+| **1 — Core vertical slice** | DB schema, providers (Open-Meteo, MET Norway, GloFAS, astronomy), 15-min pipeline with QC & source health, species knowledge base (15 species), 35 seed locations, scoring engine, REST API, SSE, map with clustering/heatmap/filters/search/GPS/timeline, location profile with live/48 h/7-day/16-day forecast, species intelligence, recommendations, catch reports, comparison, CSV export, 1-year hindcast analytics | **Done (v0.1)** |
 | 2 — Accounts & geography | Auth (email + OAuth), favorites, verified reporters, moderation; OSM import of water bodies, slipways, access points, protected areas; comparison view; push notifications | Planned |
 | 3 — AI assistant & data depth | Claude-powered assistant using tool calls over the platform's own API (no free-form guessing); NEA hydrology (if agreement); satellite lake temperature; regulations dataset | Planned |
 | 4 — Scale & international | PostgreSQL/PostGIS/TimescaleDB, Redis queue (BullMQ), containerised workers, i18n (ka/en/ru), multi-country location and species packs, mobile app (PWA → native) | Planned |

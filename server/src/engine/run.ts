@@ -69,7 +69,7 @@ export interface LocationComputation {
 
 /** Full engine run for one location from stored data. */
 export function computeLocation(loc: LocationRow, speciesFilter?: string, nowMs = Date.now()): LocationComputation {
-  const from = new Date(nowMs - 15 * 86400_000).toISOString();
+  const from = new Date(nowMs - 31 * 86400_000).toISOString();
   const weatherRows = getWeatherRows(loc.id, from);
   const species = getLocationSpecies(loc.id);
   const discharge = loc.water_type === 'river' ? getDischarge(loc.id) : null;

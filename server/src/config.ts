@@ -13,7 +13,8 @@ export const config = {
   weatherRefreshMin: 60,
   hydroRefreshMin: 360,
   forecastDays: 16,
-  pastDays: 14,
+  /** Past days of analysis weather: 14 for water-model warm-up + 16 that close the gap to the ERA5 hindcast. */
+  pastDays: 30,
   /** MET Norway requires an identifying User-Agent. Set FI_CONTACT to a URL or address you control. */
   userAgent: `FishingIntelligenceGeorgia/0.1 ${process.env.FI_CONTACT ?? 'github.com/ggogiashvili/FISHING-INTELLIGENCE'}`,
   disableScheduler: process.env.DISABLE_SCHEDULER === '1',
