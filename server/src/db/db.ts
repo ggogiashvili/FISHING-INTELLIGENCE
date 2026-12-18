@@ -17,6 +17,8 @@ const MIGRATIONS: [table: string, column: string, ddl: string][] = [
   ['locations', 'osm_id', 'TEXT'],
   ['locations', 'coord_note', 'TEXT'],
   ['locations', 'origin', "TEXT NOT NULL DEFAULT 'seed'"],
+  ['assistant_usage', 'first_token_ms', 'INTEGER'],
+  ['assistant_usage', 'duration_ms', 'INTEGER'],
   ['catch_reports', 'user_id', 'INTEGER'],
   ['catch_reports', 'moderated_by', 'INTEGER'],
   ['catch_reports', 'moderated_at', 'TEXT'],

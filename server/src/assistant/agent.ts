@@ -3,7 +3,8 @@
  *
  * Providers (ASSISTANT_PROVIDER):
  *  - "gemini" (default, free tier): Google Gemini through its OpenAI-compatible endpoint.
- *    Key: GEMINI_API_KEY (free from Google AI Studio). Default model: gemini-4-hydrogen.
+ *    Key: GEMINI_API_KEY (free from Google AI Studio). Default model: gemini-helium with minimal
+ *    thinking — benchmarked ~7 s per answer versus ~65 s for gemini-4-hydrogen at "low".
  *    Free-tier prompts may be used by Google to improve its products; the UI says so.
  *  - "openai": any OpenAI-compatible chat-completions API (Groq, OpenRouter, Ollama, ...).
  *    OPENAI_COMPAT_BASE_URL, OPENAI_COMPAT_API_KEY, ASSISTANT_MODEL.
@@ -26,7 +27,7 @@ import { API_TOOLS, TOOLS, TOOL_BY_NAME, catalogText, locationIdsIn, type ToolCt
 export type Provider = 'gemini' | 'openai' | 'anthropic';
 
 const DEFAULT_MODELS: Record<Provider, string> = {
-  gemini: 'gemini-4-hydrogen',
+  gemini: 'gemini-helium',
   openai: '',
   anthropic: 'claude-haiku-5-5',
 };
@@ -94,9 +95,9 @@ How to answer:
 - Be practical and brief: lead with the recommendation (where, when, which species, bait and technique), then the one or two reasons that matter most from the data. Use short paragraphs and bullet lists; bold place names. No tables, no headings for short answers.
 - "Near me" questions need the user's location; it is in the context note when the user has shared it. If it isn't, ask them to press "Near me" on the map or to name a town, which you can locate using the catalog coordinates.
 - Resolve relative dates ("tomorrow", "this weekend") from the current local time in the context note.
-- For broad questions, use find_best_locations first; then get_location_details for the one or two best places when you need bait, technique and timing.
+- For broad questions, call find_best_locations once: each result already includes the best time, most active species, bait, technique and safety notes, so answer from it directly. Call get_location_details only when the user asks about one specific place in depth.
 
-Location catalog (id | English name | Georgian name | water type | region | lat,lon | species ids, most abundant first):
+Location catalog (id | English name | Georgian name | water type | region | lat,lon):
 ${locs}
 
 Species catalog (id | English | Georgian):
@@ -144,7 +145,7 @@ export type AssistantEvent =
   | { type: 'done'; usage: Usage; stop: string }
   | { type: 'error'; code: string; message: string };
 
-interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number; rounds: number }
+interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number; rounds: number; firstTokenMs?: number; durationMs?: number }
 
 function notConfigured(lang: Lang): string {
   const p = provider();
@@ -178,8 +179,8 @@ function contextNote(lang: Lang, userLocation: ToolCtx['userLocation']): string 
 }
 
 function logUsage(conv: Conversation, u: Usage, stop: string) {
-  db.prepare(`INSERT INTO assistant_usage(conversation_id, owner, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, rounds, stop, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(conv.id, conv.owner, assistantModel(), u.input, u.output, u.cacheRead, u.cacheWrite, u.rounds, stop, nowIso());
+  db.prepare(`INSERT INTO assistant_usage(conversation_id, owner, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, rounds, stop, created_at, first_token_ms, duration_ms)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(conv.id, conv.owner, assistantModel(), u.input, u.output, u.cacheRead, u.cacheWrite, u.rounds, stop, nowIso(), u.firstTokenMs ?? null, u.durationMs ?? null);
 }
 
 /** Run one tool call with validation; returns the result text and whether it failed. */
@@ -230,8 +231,12 @@ export async function* runTurn(conv: Conversation, userText: string, ctx: ToolCt
 
   // Events produced inside the provider loops are queued and yielded in order.
   const queue: AssistantEvent[] = [];
-  const emit = (e: AssistantEvent) => { queue.push(e); };
+  const t0 = Date.now();
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, rounds: 0 };
+  const emit = (e: AssistantEvent) => {
+    if (e.type === 'text' && usage.firstTokenMs === undefined) usage.firstTokenMs = Date.now() - t0;
+    queue.push(e);
+  };
   try {
     const loop = conv.provider === 'anthropic' ? anthropicTurn(conv, userText, ctx, emit, usage) : openaiTurn(conv, userText, ctx, emit, usage);
     let stop = 'end_turn';
@@ -240,6 +245,7 @@ export async function* runTurn(conv: Conversation, userText: string, ctx: ToolCt
       while (queue.length) yield queue.shift()!;
       if (step.done) { stop = step.value; break; }
     }
+    usage.durationMs = Date.now() - t0;
     logUsage(conv, usage, stop);
     yield { type: 'done', usage, stop };
   } catch (err) {
@@ -329,6 +335,19 @@ async function* anthropicTurn(conv: Conversation, userText: string, ctx: ToolCtx
 
 // ── OpenAI-compatible chat completions (Gemini free tier, Groq, OpenRouter, Ollama…) ──
 
+/**
+ * Least thinking each Gemini model accepts — the assistant's tools already did the reasoning-heavy work.
+ * "minimal" is accepted by gemini-helium and Gemini 3 Flash models; other Gemini 4 models need "low".
+ * Override with ASSISTANT_REASONING (e.g. "low", "medium"; "default" sends nothing).
+ */
+export function reasoningEffort(): string | null {
+  const env = process.env.ASSISTANT_REASONING;
+  if (env) return env === 'default' ? null : env;
+  if (provider() !== 'gemini') return null;
+  const m = assistantModel();
+  return /helium|flash/i.test(m) ? 'minimal' : 'low';
+}
+
 const OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = TOOLS.map((t) => ({
   type: 'function',
   function: { name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown> },
@@ -348,18 +367,16 @@ async function* openaiTurn(conv: Conversation, userText: string, ctx: ToolCtx, e
       tools: OPENAI_TOOLS,
       tool_choice: 'auto',
       stream: true,
-      ...(provider() === 'gemini' ? { reasoning_effort: 'low' as const } : {}),
+      ...(reasoningEffort() ? { reasoning_effort: reasoningEffort() as OpenAI.ReasoningEffort } : {}),
       stream_options: { include_usage: true },
     });
     let text = '';
     const calls: ToolCallAcc[] = [];
     let finish: string | null = null;
+    let roundUsage: OpenAI.CompletionUsage | null = null;
     for await (const chunk of stream) {
-      if (chunk.usage) {
-        usage.input += chunk.usage.prompt_tokens ?? 0;
-        usage.output += chunk.usage.completion_tokens ?? 0;
-        usage.cacheRead += (chunk.usage as any).prompt_tokens_details?.cached_tokens ?? 0;
-      }
+      // Some compatible APIs (Gemini) repeat cumulative usage on every chunk: keep the latest, count it once.
+      if (chunk.usage) roundUsage = chunk.usage;
       const choice = chunk.choices?.[0];
       if (!choice) continue;
       if (choice.delta?.content) { text += choice.delta.content; emit({ type: 'text', delta: choice.delta.content }); yield; }
@@ -375,6 +392,11 @@ async function* openaiTurn(conv: Conversation, userText: string, ctx: ToolCtx, e
       if (choice.finish_reason) finish = choice.finish_reason;
     }
     usage.rounds++;
+    if (roundUsage) {
+      usage.input += roundUsage.prompt_tokens ?? 0;
+      usage.output += roundUsage.completion_tokens ?? 0;
+      usage.cacheRead += (roundUsage as any).prompt_tokens_details?.cached_tokens ?? 0;
+    }
     const toolCalls = calls.filter(Boolean).map((c, k) => ({ ...c, id: c.id || `call_${round}_${k}` }));
     stop = finish ?? 'stop';
     messages.push({ role: 'assistant', content: text || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } as OpenAI.Chat.Completions.ChatCompletionAssistantMessageParam);

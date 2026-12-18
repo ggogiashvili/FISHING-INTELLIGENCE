@@ -172,8 +172,8 @@ test('gemini path: streams text, assembles split tool calls, keeps thought signa
   assert.deepEqual([done.usage.input, done.usage.output, done.usage.rounds], [320, 40, 2]);
 
   const req = calls[0];
-  assert.equal(req.model, 'gemini-4-hydrogen');
-  assert.equal(req.reasoning_effort, 'low');
+  assert.equal(req.model, 'gemini-helium');
+  assert.equal(req.reasoning_effort, 'minimal', 'fastest thinking level the model accepts');
   assert.equal(req.messages[0].role, 'system');
   assert.match(req.messages[1].content, /^\[Context: Current local time in Georgia/);
   assert.equal(req.tools.length, 6);

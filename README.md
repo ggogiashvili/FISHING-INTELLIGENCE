@@ -51,7 +51,7 @@ using the platform's own data through read-only tools. It can run on several AI 
 
 | Provider | Setting | Cost |
 |---|---|---|
-| **Google Gemini** (default) | `GEMINI_API_KEY` — free key from https://aistudio.google.com/apikey · model `gemini-4-hydrogen` | Free within Google's rate limits. On the free tier Google may use the questions to improve its products; the chat says so. |
+| **Google Gemini** (default) | `GEMINI_API_KEY` — free key from https://aistudio.google.com/apikey · model `gemini-helium` (minimal thinking, ~7 s per answer) | Free within Google's rate limits. On the free tier Google may use the questions to improve its products; the chat says so. |
 | Any OpenAI-compatible API (Groq, OpenRouter, local Ollama…) | `ASSISTANT_PROVIDER=openai`, `OPENAI_COMPAT_BASE_URL`, `OPENAI_COMPAT_API_KEY`, `ASSISTANT_MODEL` | Depends on the provider |
 | Anthropic Claude | `ASSISTANT_PROVIDER=anthropic` + credentials below · model `claude-haiku-5-5` | Paid, a fraction of a cent per question |
 

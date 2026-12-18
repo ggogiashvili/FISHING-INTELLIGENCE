@@ -11,7 +11,8 @@ import { SPECIES, SPECIES_BY_ID } from '../domain/species.ts';
 import { speciesName, speciesTexts } from '../domain/species.ka.ts';
 import { localParts } from '../engine/conditions.ts';
 import { computeLocation, getLocation, getLocations } from '../engine/run.ts';
-import { scoreLabel } from '../engine/score.ts';
+import { pickTackle, scoreLabel } from '../engine/score.ts';
+import { render } from '../i18n/messages.ts';
 import type { Lang } from '../i18n/messages.ts';
 
 const WATER_TYPES = ['river', 'lake', 'reservoir', 'pond', 'mountain_lake'] as const;
@@ -60,7 +61,7 @@ export const TOOLS = [
     description:
       'Rank fishing locations by their best predicted Fishing Score inside a time window. Use for "where should I fish tomorrow / this weekend / within 50 km / for carp". ' +
       'Dates are local Georgian dates (YYYY-MM-DD, Asia/Tbilisi). Hours are local 0-23 and inclusive. Defaults: the next 24 hours, all species. ' +
-      'Returns each location with its best hour, score, label, confidence, most active species and data reliability. Predictions exist up to ~16 days ahead.',
+      'Returns each location with its best hour, score, label, confidence, most active species, recommended bait/technique/tackle for that hour, modeled water temperature, safety warnings and data reliability. Predictions exist up to ~16 days ahead.',
     schema: z.object({
       start_date: DATE.optional(), end_date: DATE.optional(),
       start_hour: z.number().int().min(0).max(23).optional(), end_hour: z.number().int().min(0).max(23).optional(),
@@ -134,7 +135,7 @@ export const TOOLS = [
         window_local: `${localStamp(from)} → ${localStamp(to)}`,
         species: i.species_id ?? 'all (location score)',
         note: 'Fishing Score is relative suitability (0-100), not a catch probability.',
-        results: out.slice(0, i.limit ?? 5),
+        results: out.slice(0, i.limit ?? 5).map((x) => withAdvice(x, best.get(x.location_id)!, ctx)),
         considered: out.length,
       };
     },
@@ -271,6 +272,31 @@ export const TOOLS = [
   }),
 ];
 
+/**
+ * Add what an angler needs for the best hour (bait, technique, tackle, water temperature, safety),
+ * so a broad "where should I fish" question can be answered without a second tool call.
+ */
+function withAdvice<T extends { location_id: string }>(row: T, b: { ts: string; top: string | null }, ctx: ToolCtx) {
+  try {
+    const r = computeLocation(getLocation(row.location_id)!);
+    const k = r.preds.findIndex((p) => p.ts === b.ts);
+    if (k < 0 || !b.top) return row;
+    const c = r.conds[k];
+    const sp = SPECIES_BY_ID.get(b.top)!;
+    const ti = pickTackle(sp, { waterTempC: c.waterTempC, turbidity: c.turbidity, ice: c.ice, night: c.astro.sunAltDeg < -6, month: c.local.month });
+    const tk = speciesTexts(sp, ctx.lang).tackle[ti];
+    return {
+      ...row,
+      bait: tk.bait, technique: tk.technique, tackle: tk.tackle,
+      water_c_modeled: c.waterTempC == null ? null : Math.round(c.waterTempC * 10) / 10,
+      air_c: c.w.tempC, wind_ms: c.w.windMs,
+      safety: r.preds[k].safety.map((m) => render(ctx.lang, m)),
+    };
+  } catch {
+    return row;
+  }
+}
+
 export const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
 /** Tool definitions for the API (stable order keeps the prompt cache warm). */
@@ -283,10 +309,9 @@ export const API_TOOLS: Anthropic.Beta.BetaTool[] = TOOLS.map((t) => ({
 
 /** Static catalogs for the system prompt (stable → cacheable). */
 export function catalogText() {
-  const locs = getLocations().map((l) => {
-    const sp = (db.prepare('SELECT species_id FROM location_species WHERE location_id = ? ORDER BY abundance DESC').all(l.id) as any[]).map((x) => x.species_id).join(',');
-    return `${l.id} | ${l.name} | ${l.name_ka} | ${l.water_type} | ${l.region} | ${l.lat.toFixed(3)},${l.lon.toFixed(3)} | ${sp}`;
-  }).join('\n');
+  const locs = getLocations()
+    .map((l) => `${l.id} | ${l.name} | ${l.name_ka} | ${l.water_type} | ${l.region} | ${l.lat.toFixed(2)},${l.lon.toFixed(2)}`)
+    .join('\n');
   const species = SPECIES.map((s) => `${s.id} | ${s.nameEn} | ${s.nameKa}`).join('\n');
   return { locs, species };
 }
