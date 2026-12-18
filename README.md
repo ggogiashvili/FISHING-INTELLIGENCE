@@ -55,12 +55,10 @@ using the platform's own data through read-only tools. It can run on several AI 
 | Any OpenAI-compatible API (Groq, OpenRouter, local Ollama…) | `ASSISTANT_PROVIDER=openai`, `OPENAI_COMPAT_BASE_URL`, `OPENAI_COMPAT_API_KEY`, `ASSISTANT_MODEL` | Depends on the provider |
 | Anthropic Claude | `ASSISTANT_PROVIDER=anthropic` + credentials below · model `claude-haiku-5-5` | Paid, a fraction of a cent per question |
 
-`ASSISTANT_MODEL` overrides the default model of any provider. Free setup (Command Prompt, in `server/`):
+`ASSISTANT_MODEL` overrides the default model of any provider.
 
-```cmd
-set GEMINI_API_KEY=<your free Gemini key>
-npm start
-```
+**Free setup:** copy `server/.env.example` to `server/.env`, put your key after `GEMINI_API_KEY=`, and (re)start the
+server. The server reads `server/.env` at startup; git ignores that file, so the key never reaches GitHub.
 
 To use Claude instead:
 

@@ -1,7 +1,17 @@
 import { join, dirname } from 'node:path';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+// Load private settings (API keys) from server/.env if present. Git ignores this file, and the
+// values apply only to this server process. Variables already set in the shell take precedence.
+const envFile = join(root, '.env');
+if (existsSync(envFile) && !process.env.NODE_TEST_CONTEXT) {
+  const before = { ...process.env };
+  process.loadEnvFile(envFile);
+  for (const [k, v] of Object.entries(before)) if (v !== undefined) process.env[k] = v;
+}
 
 export const config = {
   port: Number(process.env.PORT ?? 8787),
