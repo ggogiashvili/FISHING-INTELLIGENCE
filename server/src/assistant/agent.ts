@@ -1,14 +1,19 @@
 /**
- * Fishing assistant: a manual, streaming tool-use loop on the Claude Messages API.
+ * Fishing assistant: a streaming tool-use loop over the platform's own data.
  *
- * - Model: Claude Haiku 5.5 (lowest cost), adaptive thinking (default), effort "medium" set explicitly.
- *   Haiku has no server-side refusal fallback; a refusal ends the turn with a polite message.
- * - Prompt caching: frozen system prompt + deterministic tool list, plus automatic caching
- *   of the conversation prefix. Volatile context (current time, user location) goes into a
- *   mid-conversation system message after each user turn, so the cached prefix never changes.
- * - History is append-only (thinking blocks are passed back unchanged).
+ * Providers (ASSISTANT_PROVIDER):
+ *  - "gemini" (default, free tier): Google Gemini through its OpenAI-compatible endpoint.
+ *    Key: GEMINI_API_KEY (free from Google AI Studio). Default model: gemini-4-hydrogen.
+ *    Free-tier prompts may be used by Google to improve its products; the UI says so.
+ *  - "openai": any OpenAI-compatible chat-completions API (Groq, OpenRouter, Ollama, ...).
+ *    OPENAI_COMPAT_BASE_URL, OPENAI_COMPAT_API_KEY, ASSISTANT_MODEL.
+ *  - "anthropic": Claude (Haiku 5.5 by default) via the Anthropic SDK, with prompt caching.
+ *
+ * Shared across providers: tools, system prompt, per-turn context note, limits, events.
+ * History is append-only and stored in the provider's own message format.
  */
 import Anthropic from '@anthropic-ai/sdk';
+import OpenAI from 'openai';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -16,19 +21,56 @@ import { join } from 'node:path';
 import { db, nowIso } from '../db/db.ts';
 import type { Lang } from '../i18n/messages.ts';
 import { localParts } from '../engine/conditions.ts';
-import { API_TOOLS, TOOL_BY_NAME, catalogText, locationIdsIn, type ToolCtx } from './tools.ts';
+import { API_TOOLS, TOOLS, TOOL_BY_NAME, catalogText, locationIdsIn, type ToolCtx } from './tools.ts';
 
-export const ASSISTANT_MODEL = 'claude-haiku-5-5';
+export type Provider = 'gemini' | 'openai' | 'anthropic';
+
+const DEFAULT_MODELS: Record<Provider, string> = {
+  gemini: 'gemini-4-hydrogen',
+  openai: '',
+  anthropic: 'claude-haiku-5-5',
+};
+const GEMINI_OPENAI_BASE = 'https://generativelanguage.googleapis.com/v1beta/openai/';
+
+let providerOverride: Provider | null = null;
+export function provider(): Provider {
+  if (providerOverride) return providerOverride;
+  const p = (process.env.ASSISTANT_PROVIDER ?? 'gemini').toLowerCase();
+  return p === 'anthropic' || p === 'openai' ? p : 'gemini';
+}
+export function assistantModel(): string {
+  return process.env.ASSISTANT_MODEL || DEFAULT_MODELS[provider()];
+}
+/** Kept for callers that read the model once (e.g. the live-check script). */
+export const ASSISTANT_MODEL = assistantModel();
+
 const MAX_TOOL_ROUNDS = 8;
 const MAX_TURNS = 30;
 const CONVERSATION_TTL_MS = 6 * 3600_000;
 
-let client: Anthropic | null = null;
-const getClient = () => (client ??= new Anthropic());
-/** Test seam: inject a stand-in client (unit tests run without API credentials). */
-export const __setClientForTests = (c: unknown) => { client = c as Anthropic; };
+// ── Clients (lazy; injectable for tests) ─────────────────────────────────────
 
-// ── System prompt (stable for the life of the process → cache hits) ──────────
+let anthropicClient: Anthropic | null = null;
+let openaiClient: OpenAI | null = null;
+const getAnthropic = () => (anthropicClient ??= new Anthropic());
+function getOpenAI(): OpenAI {
+  if (openaiClient) return openaiClient;
+  if (provider() === 'gemini') {
+    if (!process.env.GEMINI_API_KEY) throw new MissingCredentials();
+    openaiClient = new OpenAI({ apiKey: process.env.GEMINI_API_KEY, baseURL: GEMINI_OPENAI_BASE });
+  } else {
+    if (!process.env.OPENAI_COMPAT_BASE_URL || !assistantModel()) throw new MissingCredentials();
+    openaiClient = new OpenAI({ apiKey: process.env.OPENAI_COMPAT_API_KEY || 'none', baseURL: process.env.OPENAI_COMPAT_BASE_URL });
+  }
+  return openaiClient;
+}
+class MissingCredentials extends Error { constructor() { super('missing credentials'); } }
+
+/** Test seams: inject stand-in clients (unit tests run without credentials). */
+export const __setClientForTests = (c: unknown) => { anthropicClient = c as Anthropic; providerOverride = 'anthropic'; };
+export const __setOpenAIClientForTests = (c: unknown, p: Provider = 'gemini') => { openaiClient = c as OpenAI; providerOverride = p; };
+
+// ── System prompt (stable for the life of the process → cacheable) ───────────
 
 let systemCache: string | null = null;
 function systemPrompt(): string {
@@ -44,13 +86,14 @@ How to read the data:
 - Water temperature is modeled from air temperature, not measured.
 - History comes from model hindcasts on reanalysis weather, not from recorded catches.
 - Distances are straight-line, not driving distance.
+- Species at locations added from OpenStreetMap are assumed from the river basin, water type and elevation; say so when it matters.
 - Fishing regulations (closed seasons, size and bag limits, protected zones) are not in the data. When it matters, tell the user to check current rules with the Ministry of Environmental Protection and Agriculture of Georgia. Some locations carry safety notes; pass them on, as well as any thunderstorm, gust or ice warnings.
 
 How to answer:
-- Reply in the language of the interface given in the latest system note (Georgian "ka" or English "en"), unless the user clearly writes in the other language. Write natural, fluent Georgian; keep species and place names as the tools return them.
+- Reply in the language of the interface given in the context note of the latest user message (Georgian "ka" or English "en"), unless the user clearly writes in the other language. Write natural, fluent Georgian; keep species and place names as the tools return them.
 - Be practical and brief: lead with the recommendation (where, when, which species, bait and technique), then the one or two reasons that matter most from the data. Use short paragraphs and bullet lists; bold place names. No tables, no headings for short answers.
-- "Near me" questions need the user's location; it is in the latest system note when the user has shared it. If it isn't, ask them to press "Near me" on the map or to name a town, which you can locate using the catalog coordinates.
-- Resolve relative dates ("tomorrow", "this weekend") from the current local time in the latest system note.
+- "Near me" questions need the user's location; it is in the context note when the user has shared it. If it isn't, ask them to press "Near me" on the map or to name a town, which you can locate using the catalog coordinates.
+- Resolve relative dates ("tomorrow", "this weekend") from the current local time in the context note.
 - For broad questions, use find_best_locations first; then get_location_details for the one or two best places when you need bait, technique and timing.
 
 Location catalog (id | English name | Georgian name | water type | region | lat,lon | species ids, most abundant first):
@@ -61,11 +104,12 @@ ${species}`;
   return systemCache;
 }
 
-// ── Conversations (in memory, append-only) ───────────────────────────────────
+// ── Conversations (in memory, append-only, provider-specific message format) ──
 
 interface Conversation {
   id: string;
-  messages: Anthropic.Beta.BetaMessageParam[];
+  provider: Provider;
+  messages: unknown[];
   turns: number;
   updatedAt: number;
   busy: boolean;
@@ -83,9 +127,9 @@ export function getOrCreateConversation(id: string | undefined, owner: string): 
   sweep();
   if (id) {
     const c = conversations.get(id);
-    if (c) return c.owner === owner ? c : 'forbidden';
+    if (c && c.provider === provider()) return c.owner === owner ? c : 'forbidden';
   }
-  const c: Conversation = { id: randomUUID(), messages: [], turns: 0, updatedAt: Date.now(), busy: false, owner };
+  const c: Conversation = { id: randomUUID(), provider: provider(), messages: [], turns: 0, updatedAt: Date.now(), busy: false, owner };
   conversations.set(c.id, c);
   return c;
 }
@@ -102,17 +146,27 @@ export type AssistantEvent =
 
 interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number; rounds: number }
 
+function notConfigured(lang: Lang): string {
+  const p = provider();
+  if (p === 'gemini') return lang === 'ka'
+    ? 'ასისტენტი ჯერ არ არის დაკავშირებული AI-სთან. სერვერის ადმინისტრატორმა უნდა მიუთითოს GEMINI_API_KEY (უფასო გასაღები Google AI Studio-დან).'
+    : 'The assistant is not connected to an AI model yet. The server administrator needs to set GEMINI_API_KEY (a free key from Google AI Studio).';
+  if (p === 'openai') return lang === 'ka'
+    ? 'ასისტენტი ჯერ არ არის დაკავშირებული AI-სთან. სერვერის ადმინისტრატორმა უნდა მიუთითოს OPENAI_COMPAT_BASE_URL, OPENAI_COMPAT_API_KEY და ASSISTANT_MODEL.'
+    : 'The assistant is not connected to an AI model yet. The server administrator needs to set OPENAI_COMPAT_BASE_URL, OPENAI_COMPAT_API_KEY and ASSISTANT_MODEL.';
+  return lang === 'ka'
+    ? 'ასისტენტი ჯერ არ არის დაკავშირებული Claude-თან. სერვერის ადმინისტრატორმა უნდა შეასრულოს `ant auth login` ან მიუთითოს ANTHROPIC_API_KEY.'
+    : 'The assistant is not connected to Claude yet. The server administrator needs to sign in with `ant auth login` or set ANTHROPIC_API_KEY.';
+}
+
 const ERR: Record<string, Record<Lang, string>> = {
-  not_configured: {
-    en: 'The assistant is not connected to Claude yet. The server administrator needs to sign in with `ant auth login` or set ANTHROPIC_API_KEY.',
-    ka: 'ასისტენტი ჯერ არ არის დაკავშირებული Claude-თან. სერვერის ადმინისტრატორმა უნდა შეასრულოს `ant auth login` ან მიუთითოს ANTHROPIC_API_KEY.',
-  },
-  busy: { en: 'The assistant is busy right now. Please try again in a minute.', ka: 'ასისტენტი ახლა დატვირთულია. სცადეთ ერთ წუთში.' },
+  busy: { en: 'The assistant is busy or has reached its free usage limit. Please try again in a minute.', ka: 'ასისტენტი დატვირთულია ან უფასო ლიმიტი ამოიწურა. სცადეთ ერთ წუთში.' },
   refusal: { en: 'I can’t help with that request.', ka: 'ამ მოთხოვნაში დახმარებას ვერ შევძლებ.' },
   too_long: { en: 'This conversation is getting long — please start a new one.', ka: 'საუბარი ძალიან გაგრძელდა — გთხოვთ, დაიწყოთ ახალი.' },
   failed: { en: 'Something went wrong while answering. Please try again.', ka: 'პასუხის მომზადებისას შეცდომა მოხდა. სცადეთ ხელახლა.' },
   in_progress: { en: 'Please wait for the current answer to finish.', ka: 'დაელოდეთ მიმდინარე პასუხის დასრულებას.' },
 };
+const errMessage = (code: string, lang: Lang) => (code === 'not_configured' ? notConfigured(lang) : ERR[code][lang]);
 
 function contextNote(lang: Lang, userLocation: ToolCtx['userLocation']): string {
   const now = new Date();
@@ -123,9 +177,43 @@ function contextNote(lang: Lang, userLocation: ToolCtx['userLocation']): string 
     (userLocation ? `The user shared their location: lat ${userLocation.lat.toFixed(3)}, lon ${userLocation.lon.toFixed(3)}.` : 'The user has not shared their location.');
 }
 
-function logUsage(conversationId: string, owner: string, u: Usage, stop: string) {
+function logUsage(conv: Conversation, u: Usage, stop: string) {
   db.prepare(`INSERT INTO assistant_usage(conversation_id, owner, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, rounds, stop, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(conversationId, owner, ASSISTANT_MODEL, u.input, u.output, u.cacheRead, u.cacheWrite, u.rounds, stop, nowIso());
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(conv.id, conv.owner, assistantModel(), u.input, u.output, u.cacheRead, u.cacheWrite, u.rounds, stop, nowIso());
+}
+
+/** Run one tool call with validation; returns the result text and whether it failed. */
+async function execTool(name: string, rawInput: unknown, ctx: ToolCtx, emit: (e: AssistantEvent) => void): Promise<{ content: string; isError: boolean }> {
+  const tool = TOOL_BY_NAME.get(name);
+  const label = tool?.label[ctx.lang] ?? name;
+  emit({ type: 'tool', name, label, status: 'start' });
+  if (!tool) { emit({ type: 'tool', name, label, status: 'error' }); return { content: `Unknown tool ${name}`, isError: true }; }
+  const parsed = tool.schema.safeParse(rawInput);
+  if (!parsed.success) {
+    emit({ type: 'tool', name, label, status: 'error' });
+    return { content: `Invalid input: ${parsed.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}`, isError: true };
+  }
+  try {
+    const out = await tool.run(parsed.data as never, ctx);
+    const ids = locationIdsIn(out);
+    if (ids.length) emit({ type: 'locations', ids });
+    emit({ type: 'tool', name, label, status: 'done' });
+    return { content: JSON.stringify(out), isError: false };
+  } catch (e) {
+    emit({ type: 'tool', name, label, status: 'error' });
+    return { content: (e as Error).message.slice(0, 500), isError: true };
+  }
+}
+
+function classifyError(err: unknown): string {
+  if (err instanceof MissingCredentials) return 'not_configured';
+  if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) return 'not_configured';
+  if (err instanceof Anthropic.RateLimitError || err instanceof Anthropic.InternalServerError) return 'busy';
+  if (err instanceof OpenAI.AuthenticationError || err instanceof OpenAI.PermissionDeniedError) return 'not_configured';
+  if (err instanceof OpenAI.RateLimitError || err instanceof OpenAI.InternalServerError) return 'busy';
+  if (err instanceof OpenAI.APIError && (err.status === 400 || err.status === 404) && /api key|API_KEY/i.test(err.message)) return 'not_configured';
+  if (!(err instanceof Anthropic.APIError) && !(err instanceof OpenAI.APIError) && /credential|api key|apiKey|authentication/i.test(String((err as Error)?.message))) return 'not_configured';
+  return 'failed';
 }
 
 /**
@@ -133,116 +221,187 @@ function logUsage(conversationId: string, owner: string, u: Usage, stop: string)
  */
 export async function* runTurn(conv: Conversation, userText: string, ctx: ToolCtx): AsyncGenerator<AssistantEvent> {
   const lang = ctx.lang;
-  yield { type: 'meta', conversationId: conv.id, model: ASSISTANT_MODEL };
+  yield { type: 'meta', conversationId: conv.id, model: assistantModel() };
   if (conv.busy) { yield { type: 'error', code: 'in_progress', message: ERR.in_progress[lang] }; return; }
   if (conv.turns >= MAX_TURNS) { yield { type: 'error', code: 'too_long', message: ERR.too_long[lang] }; return; }
-
   conv.busy = true;
   conv.turns++;
   conv.updatedAt = Date.now();
-  // Mid-conversation system note: volatile context without touching the cached prefix.
-  conv.messages.push({ role: 'user', content: userText });
-  conv.messages.push({ role: 'system', content: contextNote(lang, ctx.userLocation) } as unknown as Anthropic.Beta.BetaMessageParam);
 
+  // Events produced inside the provider loops are queued and yielded in order.
+  const queue: AssistantEvent[] = [];
+  const emit = (e: AssistantEvent) => { queue.push(e); };
   const usage: Usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, rounds: 0 };
-  let stop = 'end_turn';
-  let retries = 0;
-
   try {
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const stream = getClient().beta.messages.stream({
-        model: ASSISTANT_MODEL,
-        max_tokens: 64000,
-        output_config: { effort: 'medium' },
-        cache_control: { type: 'ephemeral' },
-        system: [{ type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral' } }],
-        tools: API_TOOLS,
-        messages: conv.messages,
-      });
-
-      for await (const event of stream) {
-        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') yield { type: 'text', delta: event.delta.text };
-      }
-
-      let message: Anthropic.Beta.BetaMessage;
-      try {
-        message = await stream.finalMessage();
-        retries = 0;
-      } catch (err) {
-        // Unparseable streamed tool input or a dropped connection: re-issue this round (history untouched).
-        if (err instanceof Anthropic.APIError || retries++ >= 2) throw err;
-        round--;
-        continue;
-      }
-      usage.rounds++;
-      usage.input += message.usage.input_tokens;
-      usage.output += message.usage.output_tokens;
-      usage.cacheRead += message.usage.cache_read_input_tokens ?? 0;
-      usage.cacheWrite += message.usage.cache_creation_input_tokens ?? 0;
-      stop = message.stop_reason ?? 'unknown';
-
-      // Append the full content (thinking and fallback blocks included) — never edit history.
-      conv.messages.push({ role: 'assistant', content: message.content as Anthropic.Beta.BetaContentBlockParam[] });
-
-      if (message.stop_reason === 'refusal') { yield { type: 'text', delta: `\n\n${ERR.refusal[lang]}` }; break; }
-      if (message.stop_reason === 'pause_turn') continue;
-      const toolUses = message.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
-      if (message.stop_reason !== 'tool_use' || toolUses.length === 0) break;
-
-      // Run all tool calls of this round, then return every result in one user message.
-      const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
-      for (const tu of toolUses) {
-        const tool = TOOL_BY_NAME.get(tu.name);
-        const label = tool?.label[lang] ?? tu.name;
-        yield { type: 'tool', name: tu.name, label, status: 'start' };
-        if (message.stop_reason !== 'tool_use') { results.push({ type: 'tool_result', tool_use_id: tu.id, is_error: true, content: 'Tool input was truncated.' }); continue; }
-        if (!tool) { results.push({ type: 'tool_result', tool_use_id: tu.id, is_error: true, content: `Unknown tool ${tu.name}` }); continue; }
-        // Eager input streaming means the server no longer validates inputs: validate here.
-        const parsed = tool.schema.safeParse(tu.input);
-        if (!parsed.success) {
-          results.push({ type: 'tool_result', tool_use_id: tu.id, is_error: true, content: `Invalid input: ${parsed.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')}` });
-          yield { type: 'tool', name: tu.name, label, status: 'error' };
-          continue;
-        }
-        try {
-          const out = await tool.run(parsed.data as never, ctx);
-          const ids = locationIdsIn(out);
-          if (ids.length) yield { type: 'locations', ids };
-          results.push({ type: 'tool_result', tool_use_id: tu.id, content: JSON.stringify(out) });
-          yield { type: 'tool', name: tu.name, label, status: 'done' };
-        } catch (e) {
-          results.push({ type: 'tool_result', tool_use_id: tu.id, is_error: true, content: (e as Error).message.slice(0, 500) });
-          yield { type: 'tool', name: tu.name, label, status: 'error' };
-        }
-      }
-      conv.messages.push({ role: 'user', content: results });
-      if (round === MAX_TOOL_ROUNDS - 1) stop = 'max_rounds';
+    const loop = conv.provider === 'anthropic' ? anthropicTurn(conv, userText, ctx, emit, usage) : openaiTurn(conv, userText, ctx, emit, usage);
+    let stop = 'end_turn';
+    for (;;) {
+      const step = await loop.next();
+      while (queue.length) yield queue.shift()!;
+      if (step.done) { stop = step.value; break; }
     }
-    logUsage(conv.id, conv.owner, usage, stop);
+    logUsage(conv, usage, stop);
     yield { type: 'done', usage, stop };
   } catch (err) {
-    let code = 'failed';
-    if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) code = 'not_configured';
-    else if (err instanceof Anthropic.RateLimitError || err instanceof Anthropic.InternalServerError) code = 'busy';
-    else if (!(err instanceof Anthropic.APIError) && /credential|api key|apiKey|authentication/i.test(String((err as Error)?.message))) code = 'not_configured';
-    console.error('[assistant]', code, (err as Error)?.message);
-    // Keep history valid for the next turn (append-only):
-    // a system note must be followed by an assistant turn, and a dangling tool_use must be answered.
-    const last = conv.messages[conv.messages.length - 1];
-    if ((last?.role as string) === 'system') conv.messages.push({ role: 'assistant', content: '(The previous answer was interrupted.)' });
-    if (last?.role === 'assistant' && Array.isArray(last.content)) {
-      const pending = (last.content as any[]).filter((b) => b.type === 'tool_use');
-      if (pending.length) conv.messages.push({ role: 'user', content: pending.map((b) => ({ type: 'tool_result' as const, tool_use_id: b.id, is_error: true, content: 'Interrupted.' })) });
-    }
-    yield { type: 'error', code, message: ERR[code][lang] };
+    while (queue.length) yield queue.shift()!;
+    const code = classifyError(err);
+    console.error('[assistant]', conv.provider, code, (err as Error)?.message);
+    repairHistory(conv);
+    yield { type: 'error', code, message: errMessage(code, lang) };
   } finally {
     conv.busy = false;
     conv.updatedAt = Date.now();
   }
 }
 
-/** Does this process have something the SDK can authenticate with? (a hint, not a guarantee) */
+/** Keep history valid for the next turn after an error (append-only). */
+function repairHistory(conv: Conversation) {
+  const last = conv.messages[conv.messages.length - 1] as any;
+  if (!last) return;
+  if (conv.provider === 'anthropic') {
+    if (last.role === 'system') conv.messages.push({ role: 'assistant', content: '(The previous answer was interrupted.)' });
+    if (last.role === 'assistant' && Array.isArray(last.content)) {
+      const pending = last.content.filter((b: any) => b.type === 'tool_use');
+      if (pending.length) conv.messages.push({ role: 'user', content: pending.map((b: any) => ({ type: 'tool_result', tool_use_id: b.id, is_error: true, content: 'Interrupted.' })) });
+    }
+  } else {
+    if (last.role === 'user') conv.messages.push({ role: 'assistant', content: '(The previous answer was interrupted.)' });
+    if (last.role === 'assistant' && last.tool_calls?.length) {
+      for (const tc of last.tool_calls) conv.messages.push({ role: 'tool', tool_call_id: tc.id, content: 'Interrupted.' });
+    }
+  }
+}
+
+// ── Claude (Anthropic Messages API) ──────────────────────────────────────────
+
+async function* anthropicTurn(conv: Conversation, userText: string, ctx: ToolCtx, emit: (e: AssistantEvent) => void, usage: Usage): AsyncGenerator<void, string> {
+  const messages = conv.messages as Anthropic.Beta.BetaMessageParam[];
+  messages.push({ role: 'user', content: userText });
+  // Mid-conversation system note: volatile context without touching the cached prefix.
+  messages.push({ role: 'system', content: contextNote(ctx.lang, ctx.userLocation) } as unknown as Anthropic.Beta.BetaMessageParam);
+  let stop = 'end_turn';
+  let retries = 0;
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const stream = getAnthropic().beta.messages.stream({
+      model: assistantModel(),
+      max_tokens: 64000,
+      output_config: { effort: 'medium' },
+      cache_control: { type: 'ephemeral' },
+      system: [{ type: 'text', text: systemPrompt(), cache_control: { type: 'ephemeral' } }],
+      tools: API_TOOLS,
+      messages,
+    });
+    for await (const event of stream) {
+      if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') { emit({ type: 'text', delta: event.delta.text }); yield; }
+    }
+    let message: Anthropic.Beta.BetaMessage;
+    try {
+      message = await stream.finalMessage();
+      retries = 0;
+    } catch (err) {
+      if (err instanceof Anthropic.APIError || retries++ >= 2) throw err;
+      round--;
+      continue;
+    }
+    usage.rounds++;
+    usage.input += message.usage.input_tokens;
+    usage.output += message.usage.output_tokens;
+    usage.cacheRead += message.usage.cache_read_input_tokens ?? 0;
+    usage.cacheWrite += message.usage.cache_creation_input_tokens ?? 0;
+    stop = message.stop_reason ?? 'unknown';
+    // Append the full content (thinking blocks included) — never edit history.
+    messages.push({ role: 'assistant', content: message.content as Anthropic.Beta.BetaContentBlockParam[] });
+    if (message.stop_reason === 'refusal') { emit({ type: 'text', delta: `\n\n${ERR.refusal[ctx.lang]}` }); break; }
+    if (message.stop_reason === 'pause_turn') continue;
+    const toolUses = message.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
+    if (message.stop_reason !== 'tool_use' || toolUses.length === 0) break;
+    const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
+    for (const tu of toolUses) {
+      const r = await execTool(tu.name, tu.input, ctx, emit);
+      yield;
+      results.push({ type: 'tool_result', tool_use_id: tu.id, content: r.content, ...(r.isError ? { is_error: true } : {}) });
+    }
+    messages.push({ role: 'user', content: results });
+    if (round === MAX_TOOL_ROUNDS - 1) stop = 'max_rounds';
+  }
+  return stop;
+}
+
+// ── OpenAI-compatible chat completions (Gemini free tier, Groq, OpenRouter, Ollama…) ──
+
+const OPENAI_TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = TOOLS.map((t) => ({
+  type: 'function',
+  function: { name: t.name, description: t.description, parameters: t.input_schema as Record<string, unknown> },
+}));
+
+type ToolCallAcc = { id: string; type: 'function'; function: { name: string; arguments: string }; [extra: string]: unknown };
+
+async function* openaiTurn(conv: Conversation, userText: string, ctx: ToolCtx, emit: (e: AssistantEvent) => void, usage: Usage): AsyncGenerator<void, string> {
+  const messages = conv.messages as OpenAI.Chat.Completions.ChatCompletionMessageParam[];
+  // Context goes into the user message: not every compatible API accepts mid-conversation system messages.
+  messages.push({ role: 'user', content: `[Context: ${contextNote(ctx.lang, ctx.userLocation)}]\n\n${userText}` });
+  let stop = 'stop';
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const stream = await getOpenAI().chat.completions.create({
+      model: assistantModel(),
+      messages: [{ role: 'system', content: systemPrompt() }, ...messages],
+      tools: OPENAI_TOOLS,
+      tool_choice: 'auto',
+      stream: true,
+      ...(provider() === 'gemini' ? { reasoning_effort: 'low' as const } : {}),
+      stream_options: { include_usage: true },
+    });
+    let text = '';
+    const calls: ToolCallAcc[] = [];
+    let finish: string | null = null;
+    for await (const chunk of stream) {
+      if (chunk.usage) {
+        usage.input += chunk.usage.prompt_tokens ?? 0;
+        usage.output += chunk.usage.completion_tokens ?? 0;
+        usage.cacheRead += (chunk.usage as any).prompt_tokens_details?.cached_tokens ?? 0;
+      }
+      const choice = chunk.choices?.[0];
+      if (!choice) continue;
+      if (choice.delta?.content) { text += choice.delta.content; emit({ type: 'text', delta: choice.delta.content }); yield; }
+      for (const d of choice.delta?.tool_calls ?? []) {
+        const i = d.index ?? calls.length;
+        const acc = (calls[i] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
+        // Keep provider extras (e.g. Gemini thought signatures) so they go back unchanged.
+        for (const [k, v] of Object.entries(d)) if (!['index', 'function', 'id', 'type'].includes(k) && v != null) acc[k] = v;
+        if (d.id) acc.id = d.id;
+        if (d.function?.name) acc.function.name += d.function.name;
+        if (d.function?.arguments) acc.function.arguments += d.function.arguments;
+      }
+      if (choice.finish_reason) finish = choice.finish_reason;
+    }
+    usage.rounds++;
+    const toolCalls = calls.filter(Boolean).map((c, k) => ({ ...c, id: c.id || `call_${round}_${k}` }));
+    stop = finish ?? 'stop';
+    messages.push({ role: 'assistant', content: text || null, ...(toolCalls.length ? { tool_calls: toolCalls } : {}) } as OpenAI.Chat.Completions.ChatCompletionAssistantMessageParam);
+    if (finish === 'content_filter') { emit({ type: 'text', delta: `\n\n${ERR.refusal[ctx.lang]}` }); break; }
+    if (!toolCalls.length) break;
+    if (finish === 'length') throw new Error('tool call truncated (length)');
+    for (const tc of toolCalls) {
+      let input: unknown;
+      try { input = tc.function.arguments ? JSON.parse(tc.function.arguments) : {}; } catch { input = undefined; }
+      const r = input === undefined
+        ? { content: 'Invalid JSON in tool arguments.', isError: true }
+        : await execTool(tc.function.name, input, ctx, emit);
+      yield;
+      messages.push({ role: 'tool', tool_call_id: tc.id, content: r.content });
+    }
+    if (round === MAX_TOOL_ROUNDS - 1) stop = 'max_rounds';
+  }
+  return stop === 'stop' ? 'end_turn' : stop;
+}
+
+// ── Status helpers ───────────────────────────────────────────────────────────
+
+/** Does this process have something the provider can authenticate with? (a hint, not a guarantee) */
 export function credentialsHint(): boolean {
+  const p = provider();
+  if (p === 'gemini') return !!process.env.GEMINI_API_KEY;
+  if (p === 'openai') return !!process.env.OPENAI_COMPAT_BASE_URL && !!assistantModel();
   if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_PROFILE) return true;
   if (process.env.ANTHROPIC_FEDERATION_RULE_ID) return true;
   // `ant auth login` stores profiles here (Windows: %APPDATA%\Anthropic); the SDK reads them automatically.
@@ -250,4 +409,16 @@ export function credentialsHint(): boolean {
   if (process.env.APPDATA) dirs.push(join(process.env.APPDATA, 'Anthropic'));
   if (process.env.ANTHROPIC_CONFIG_DIR) dirs.push(process.env.ANTHROPIC_CONFIG_DIR);
   return dirs.some((d) => existsSync(d));
+}
+
+/** Who processes the questions, for the privacy note in the UI. */
+export function providerInfo() {
+  const p = provider();
+  return {
+    provider: p,
+    model: assistantModel(),
+    providerName: p === 'gemini' ? 'Google Gemini' : p === 'anthropic' ? 'Anthropic Claude' : (process.env.OPENAI_COMPAT_NAME ?? 'OpenAI-compatible API'),
+    // Google's free tier may use prompts to improve its products.
+    freeTierDataUse: p === 'gemini',
+  };
 }

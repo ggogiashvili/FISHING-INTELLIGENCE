@@ -44,13 +44,27 @@ Tests: `npm test`
 | `ADMIN_TOKEN` | — | Protects `POST /api/admin/run-pipeline` (otherwise localhost only) |
 | `ADMIN_EMAIL` | — | The account registered with this email becomes admin. **If unset, the first account registered becomes admin.** |
 
-### AI fishing assistant (Claude)
+### AI fishing assistant
 
 The assistant (🎣 button) answers questions such as "Where should I fish tomorrow morning?" in Georgian or English,
-using the platform's own data through read-only tools. It runs on `claude-haiku-5-5` (Claude Haiku 5.5, the lowest-cost
-model) via the Anthropic SDK; change `ASSISTANT_MODEL` in `server/src/assistant/agent.ts` to use a larger model.
+using the platform's own data through read-only tools. It can run on several AI providers (`ASSISTANT_PROVIDER`):
 
-Give the **server** Anthropic credentials, either way:
+| Provider | Setting | Cost |
+|---|---|---|
+| **Google Gemini** (default) | `GEMINI_API_KEY` — free key from https://aistudio.google.com/apikey · model `gemini-4-hydrogen` | Free within Google's rate limits. On the free tier Google may use the questions to improve its products; the chat says so. |
+| Any OpenAI-compatible API (Groq, OpenRouter, local Ollama…) | `ASSISTANT_PROVIDER=openai`, `OPENAI_COMPAT_BASE_URL`, `OPENAI_COMPAT_API_KEY`, `ASSISTANT_MODEL` | Depends on the provider |
+| Anthropic Claude | `ASSISTANT_PROVIDER=anthropic` + credentials below · model `claude-haiku-5-5` | Paid, a fraction of a cent per question |
+
+`ASSISTANT_MODEL` overrides the default model of any provider. Free setup (Command Prompt, in `server/`):
+
+```cmd
+set GEMINI_API_KEY=<your free Gemini key>
+npm start
+```
+
+To use Claude instead:
+
+set `ASSISTANT_PROVIDER=anthropic` and give the **server** Anthropic credentials, either way:
 
 1. `ant auth login` (Anthropic CLI; sign in with a Claude Console account — the SDK picks it up automatically), or
 2. an API key from https://platform.claude.com/keys/api-keys, set only for the server process:

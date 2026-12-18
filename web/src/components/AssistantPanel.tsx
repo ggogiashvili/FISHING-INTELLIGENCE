@@ -83,7 +83,7 @@ export function AssistantPanel({ locs, me, onShowLocation, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [convId, setConvId] = useState<string | null>(null);
   const [shareLoc, setShareLoc] = useState(true);
-  const [status, setStatus] = useState<{ credentialsDetected: boolean; limitPerHour: number; usedThisHour: number; model: string } | null>(null);
+  const [status, setStatus] = useState<{ credentialsDetected: boolean; limitPerHour: number; usedThisHour: number; model: string; providerName: string; freeTierDataUse: boolean } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -205,7 +205,8 @@ export function AssistantPanel({ locs, me, onShowLocation, onClose }: Props) {
         {me ? (
           <label className="check"><input type="checkbox" checked={shareLoc} onChange={(e) => setShareLoc(e.target.checked)} />{t('as.shareLocation')}</label>
         ) : <span>{t('as.noLocation')}</span>}
-        <span>{t('as.disclaimer', { model: status?.model ?? 'Claude' })}{status ? ` · ${status.usedThisHour}/${status.limitPerHour}` : ''}</span>
+        <span>{t('as.disclaimer', { model: status?.model ?? 'AI' })}{status ? ` · ${status.usedThisHour}/${status.limitPerHour}` : ''}</span>
+        {status?.freeTierDataUse && <span className="privacy">🔒 {t('as.privacyFree', { provider: status.providerName })}</span>}
       </div>
     </aside>
   );

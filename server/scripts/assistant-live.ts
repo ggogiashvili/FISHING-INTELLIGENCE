@@ -14,11 +14,17 @@ import { seed } from '../src/pipeline/seed.ts';
 import { ingestWeather, recompute } from '../src/pipeline/jobs.ts';
 import { getLocations } from '../src/engine/run.ts';
 import { routes } from '../src/api/routes.ts';
-import { getOrCreateConversation, runTurn, ASSISTANT_MODEL } from '../src/assistant/agent.ts';
+import { getOrCreateConversation, runTurn, assistantModel, provider } from '../src/assistant/agent.ts';
 
-// Claude Haiku 5.5 list prices (USD per million tokens, prompts ≤ 100K tokens).
-// Cache reads bill at 0.1× input, 5-minute cache writes at 1.25×.
-const PRICE = { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 };
+// List prices (USD per million tokens). Gemini's free tier costs nothing within its rate limits.
+// Claude Haiku 5.5: prompts ≤ 100K tokens; cache reads 0.1× input, 5-minute cache writes 1.25×.
+const PRICES: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
+  gemini: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  anthropic: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  openai: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+};
+const PRICE = PRICES[provider()];
+const ASSISTANT_MODEL = assistantModel();
 
 const QUESTIONS: { lang: 'en' | 'ka'; text: string }[] = [
   { lang: 'en', text: 'Where should I go fishing tomorrow morning, and what bait should I bring?' },

@@ -85,7 +85,7 @@ test('agent loop: streams text, runs a tool, feeds results back, keeps append-on
   assert.equal(tr.type, 'tool_result');
   assert.equal(tr.tool_use_id, 'tu_1');
   assert.equal(JSON.parse(tr.content).results[0].location_id, 'paravani');
-  assert.deepEqual(conv.messages.map((m) => m.role), ['user', 'system', 'assistant', 'user', 'assistant']);
+  assert.deepEqual(conv.messages.map((m: any) => m.role), ['user', 'system', 'assistant', 'user', 'assistant']);
 });
 
 test('agent loop: invalid tool input becomes an is_error result instead of running the tool', async () => {
@@ -115,7 +115,7 @@ test('agent loop: auth failure reports not_configured (localized) and leaves his
   assert.match(err.message, /ant auth login/);
   assert.match(err.message, /ასისტენტი/);
   // A system note must be followed by an assistant turn before the next user message.
-  assert.deepEqual(conv.messages.map((m) => m.role), ['user', 'system', 'assistant']);
+  assert.deepEqual(conv.messages.map((m: any) => m.role), ['user', 'system', 'assistant']);
   assert.equal(conv.busy, false);
 });
 
@@ -124,4 +124,82 @@ test('conversations can only be continued by their owner', () => {
   if (c === 'forbidden') throw new Error('unexpected');
   assert.equal(getOrCreateConversation(c.id, 'user:2'), 'forbidden');
   assert.equal(getOrCreateConversation(c.id, 'user:1'), c);
+});
+
+// ── OpenAI-compatible path (Gemini free tier) ────────────────────────────────
+import { __setOpenAIClientForTests } from './agent.ts';
+
+function fakeOpenAI(rounds: any[][], calls: any[]) {
+  return {
+    chat: {
+      completions: {
+        async create(params: any) {
+          calls.push(JSON.parse(JSON.stringify(params)));
+          const chunks = rounds.shift();
+          if (!chunks) throw new Error('no more scripted rounds');
+          return { async *[Symbol.asyncIterator]() { yield* chunks; } };
+        },
+      },
+    },
+  };
+}
+const delta = (d: any, finish: string | null = null) => ({ choices: [{ index: 0, delta: d, finish_reason: finish }] });
+
+test('gemini path: streams text, assembles split tool calls, keeps thought signatures, feeds results back', async () => {
+  const calls: any[] = [];
+  __setOpenAIClientForTests(fakeOpenAI([
+    [
+      delta({ content: 'Checking. ' }),
+      delta({ tool_calls: [{ index: 0, id: 'c1', type: 'function', function: { name: 'find_best_locations', arguments: '{"lim' }, extra_content: { google: { thought_signature: 'sig-1' } } }] }),
+      delta({ tool_calls: [{ index: 0, function: { arguments: 'it":2}' } }] }, 'tool_calls'),
+      { choices: [], usage: { prompt_tokens: 120, completion_tokens: 30 } },
+    ],
+    [
+      delta({ content: 'Go to ' }),
+      delta({ content: 'Paravani.' }, 'stop'),
+      { choices: [], usage: { prompt_tokens: 200, completion_tokens: 10 } },
+    ],
+  ], calls), 'gemini');
+  const conv = getOrCreateConversation(undefined, 'ip:test-g1');
+  if (conv === 'forbidden') throw new Error('unexpected');
+  const events = await collect(runTurn(conv, 'Where to fish?', { app, lang: 'en', userLocation: null }));
+
+  assert.equal(events.filter((e) => e.type === 'text').map((e: any) => e.delta).join(''), 'Checking. Go to Paravani.');
+  assert.deepEqual(events.filter((e) => e.type === 'tool').map((e: any) => e.status), ['start', 'done']);
+  const done = events.at(-1) as any;
+  assert.equal(done.type, 'done');
+  assert.equal(done.stop, 'end_turn');
+  assert.deepEqual([done.usage.input, done.usage.output, done.usage.rounds], [320, 40, 2]);
+
+  const req = calls[0];
+  assert.equal(req.model, 'gemini-4-hydrogen');
+  assert.equal(req.reasoning_effort, 'low');
+  assert.equal(req.messages[0].role, 'system');
+  assert.match(req.messages[1].content, /^\[Context: Current local time in Georgia/);
+  assert.equal(req.tools.length, 6);
+  assert.equal(req.tools[0].type, 'function');
+
+  const second = calls[1].messages;
+  const assistantMsg = second.find((m: any) => m.role === 'assistant');
+  assert.equal(assistantMsg.tool_calls[0].function.arguments, '{"limit":2}');
+  assert.deepEqual(assistantMsg.tool_calls[0].extra_content, { google: { thought_signature: 'sig-1' } });
+  const toolMsg = second.find((m: any) => m.role === 'tool');
+  assert.equal(toolMsg.tool_call_id, 'c1');
+  assert.equal(JSON.parse(toolMsg.content).results[0].location_id, 'paravani');
+  assert.deepEqual(conv.messages.map((m: any) => m.role), ['user', 'assistant', 'tool', 'assistant']);
+});
+
+test('gemini path without GEMINI_API_KEY reports not_configured with setup help', async () => {
+  const saved = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  __setOpenAIClientForTests(null, 'gemini');
+  const conv = getOrCreateConversation(undefined, 'ip:test-g2');
+  if (conv === 'forbidden') throw new Error('unexpected');
+  const events = await collect(runTurn(conv, 'გამარჯობა', { app, lang: 'ka', userLocation: null }));
+  const err = events.at(-1) as any;
+  assert.equal(err.code, 'not_configured');
+  assert.match(err.message, /GEMINI_API_KEY/);
+  assert.match(err.message, /Google AI Studio/);
+  assert.deepEqual(conv.messages.map((m: any) => m.role), ['user', 'assistant'], 'history stays valid for the next turn');
+  if (saved) process.env.GEMINI_API_KEY = saved;
 });

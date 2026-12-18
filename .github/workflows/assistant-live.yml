@@ -38,6 +38,7 @@ jobs:
       ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
       ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
       ANTHROPIC_IDENTITY_TOKEN_FILE: /tmp/gha-jwt
+      ASSISTANT_PROVIDER: anthropic   # this check uses Claude through Workload Identity Federation
       DB_PATH: /tmp/fishing-live.db
     steps:
       - uses: actions/checkout@v5

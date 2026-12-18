@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { db } from '../db/db.ts';
 import { asLang } from '../i18n/messages.ts';
 import { currentUser, requireJson } from '../auth/auth.ts';
-import { ASSISTANT_MODEL, credentialsHint, getOrCreateConversation, runTurn } from '../assistant/agent.ts';
+import { credentialsHint, getOrCreateConversation, providerInfo, runTurn } from '../assistant/agent.ts';
 
 /** Messages per rolling hour. Signed-in users get more; it protects the API budget. */
 const LIMITS = { anonymous: 15, user: 60, moderator: 200 };
@@ -16,7 +16,7 @@ export async function assistantRoutes(app: FastifyInstance) {
     const user = currentUser(req);
     const owner = user ? `user:${user.id}` : `ip:${req.ip}`;
     const limit = !user ? LIMITS.anonymous : user.role === 'moderator' || user.role === 'admin' ? LIMITS.moderator : LIMITS.user;
-    return { model: ASSISTANT_MODEL, credentialsDetected: credentialsHint(), limitPerHour: limit, usedThisHour: sentLastHour(owner) };
+    return { ...providerInfo(), credentialsDetected: credentialsHint(), limitPerHour: limit, usedThisHour: sentLastHour(owner) };
   });
 
   app.post<{ Body: any }>('/api/assistant/chat', async (req, reply) => {
